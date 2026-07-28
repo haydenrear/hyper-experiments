@@ -1,0 +1,84 @@
+# Skill project manifest for hyper-experiments.
+#
+# What this declares: the units this repository's own agents and its validation
+# surfaces need, and the paths in the working tree whose content belongs to one
+# of those units.
+#
+# How the home is produced — read this before running `project resolve`
+# ---------------------------------------------------------------------
+# `project resolve` writes into whatever `SKILL_MANAGER_HOME` names. Run it
+# before this checkout has its own home and it mutates the operator's global
+# ~/.skill-manager. Create the local home first, point `SKILL_MANAGER_HOME` at
+# it, and only then resolve:
+#
+#   mkdir -p .skill-manager/skills
+#   SKILL_MANAGER_CLI=<epic skill-manager> \
+#     bash <git-integration-repo>/scripts/bootstrap-home.sh --root "$PWD" --force
+#   export SKILL_MANAGER_HOME="$PWD/.skill-manager"
+#   skill-manager project resolve --skip-gateway
+#
+# Coords are git-only (no registry is configured) and they name the REPO, not
+# the installed unit — see skill-publisher's references/coords-and-distribution.md.
+# The table key is the installed unit name, which is what `[[vendored]]`
+# `from_unit` and `.skill-manager/skills/<name>` both use.
+
+[project]
+name = "hyper-experiments"
+version = "0.1.0"
+description = "Machine-learning experiment lineage skill: counterfactual experiment trees, polling and decision protocol, and the Test Graph validation that covers scaffolding and observability evidence."
+
+# --- validation: the test_graph project at test_graph/ is composed from this
+#     unit's Gradle SDK, build-logic and standard-nodes, vendored below. Every
+#     node under test_graph/sources/ imports `testgraphsdk` ---
+
+[skills.test-graph]
+source = "github:haydenrear/test_graph_skill"
+
+# --- validation + runtime: test_graph/build.gradle.kts opens the
+#     hyperAllVariantClaudeObservability graph with the
+#     `monitoring.cluster.assert.ready` standard node, and
+#     test_graph/support/monitoring_ready_support.py drives the same monitoring
+#     cluster. skill-manager.toml also names deploy-cdc in `skill_references` ---
+
+[skills.deploy-helm]
+source = "github:haydenrear/deploy-cdc"
+
+# --- runtime: named directly in this unit's `skill_references`. The experiment
+#     loop drives agent CLIs through the ACP/OpenAI-compatible bridge for the
+#     agentic and openevolve short-run variants ---
+
+[skills.acp-cdc-ai-python]
+source = "github:haydenrear/acp-cdc-ai-python-skill"
+
+# --- instrumentation: scripts/init_project.py scaffolds every experiment
+#     project against `tracing-skill-observability`, pinned in
+#     references/templates/tools-python-exp-pyproject.toml and asserted by
+#     tests/test_observability_scaffold.py. The
+#     hyper_observability_evidence node then reads the
+#     `tracing_observability_trace_correlation` metric that instrumentation
+#     emits, so the unit is a hard dependency of the graph, not a suggestion ---
+
+[skills.tracing-observability]
+source = "github:haydenrear/tracing_skill"
+revision = "618d33169d9aa3e168c60ab9100fb7efb24a13e6"
+
+# --- vendored: the three provider paths under test_graph/ whose content is the
+#     test-graph unit's Gradle SDK. They were tracked symlinks reading
+#     `../../test_graph/project_sdk_sources/<name>`, which escapes this
+#     repository entirely — it resolves into the enclosing directory, where no
+#     `test_graph/project_sdk_sources` exists. All three DANGLED and the Gradle
+#     build could not start ("Included build .../test_graph/build-logic does
+#     not exist").
+#
+#     They are now managed provider bindings: test_graph/provider-bindings.json
+#     is committed and the links themselves are generated and gitignored, so
+#     nothing machine-specific is tracked. This block stays as the VALIDATOR —
+#     `project resolve` checks, by RESOLVED PHYSICAL path, that each generated
+#     link still lands in this project's own home rather than a foreign one ---
+
+[[vendored]]
+name = "test-graph-sdk"
+paths = ["test_graph/sdk", "test_graph/build-logic", "test_graph/standard-nodes"]
+from_unit = "test-graph"
+from_subpath = "project_sdk_sources"
+on_invalid = "error"
