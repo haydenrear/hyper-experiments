@@ -1,0 +1,33 @@
+# Skill project manifest for hyper-experiments.
+#
+# hyper-experiments is itself a skill (see skill-manager.toml for what it needs
+# at run time). This manifest is different: it declares the units this
+# REPOSITORY is developed with, and realizes them into a project home at
+# .skill-manager (gitignored).
+#
+# Produce the home with:
+#
+#   export SKILL_MANAGER_HOME="$PWD/.skill-manager"
+#   skill-manager project resolve --project-dir "$PWD" --skip-gateway
+#
+# Set SKILL_MANAGER_HOME first. `project resolve` writes whatever that variable
+# names, and before a local home exists that is the operator's global one.
+#
+# Coords are git-only and name the REPOSITORY, not the installed unit.
+
+[project]
+name = "hyper-experiments"
+version = "0.1.0"
+description = "Counterfactual ML experiment skill: lineage, bounded change sets, invariants, measurement plans and decision criteria."
+
+# The tla-spec-dev plugin bundles the units this repository is developed with:
+# spec-double-2 (specs/, the tla-spec-dev CLI), test-graph (test_graph/),
+# git-issue, git-issue-workflow, git-epic-workflow, discovery, skt,
+# skill-manager and unit-authoring. Do not declare any of those separately:
+# that re-materialises standalone copies of units the bundle already ships.
+[plugins.tla-spec-dev]
+source = "github:haydenrear/tla-spec-dev-plugin"
+
+# test_graph/{sdk,build-logic,standard-nodes} are NOT declared here. They are
+# generated, gitignored runtime links into the plugin's test-graph skill,
+# materialized from the committed test_graph/provider-bindings.json.

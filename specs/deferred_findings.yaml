@@ -1,0 +1,139 @@
+# THE CUMULATIVE FINDINGS LEDGER (CATCH rows).
+#
+# One row per defect found, whoever or whatever found it. Schema and the channel
+# vocabulary: the spec-double-2 skill, references/bug_attribution.md section 4.
+#
+# `anchor` is the TLA+ action the defect happened inside, written
+# `Internal.<Action>` (specs/program_model/Internal.tla), or `UNMODELED/<bin>`
+# when no action covers it. Bins and their dispositions are in
+# specs/results/attribution.yaml. Never stretch an action to hold a defect in
+# validation infrastructure: that goes in a bin named after the instrument.
+#
+# REACH, BLIND and PRICE rows are in specs/results/attribution.yaml.
+#
+# Seeded 2026-12-01 from the meta-harness migration (PR #10). Nothing reads
+# this file mechanically and nothing gates on it.
+
+schema_version: 1
+
+findings:
+
+  - id: MHM-DF-01
+    found: "2026-12-01"
+    summary: >-
+      The pre-launch model check in the evolve run templates compared each
+      configured model name by set equality against the ids `/v1/models`
+      returned. meta-harness advertises one wildcard per provider (`CLAUDE_*`)
+      until a catalog is discovered, so the check would have refused every
+      valid config.
+    origin: product
+    anchor: Internal.StartRun
+    area: "the pre-launch model validation in code-run-experiment.py"
+    channel: operator-running-own-instrument
+    channel_note: "a curl against a throwaway meta-harness server, before the template was rewritten"
+    effect: "would have been a faithful red on the first real run"
+    status: fixed
+    fixed_in: c21e5f0
+    pin_note: >-
+      Not pinned. No test runs the generated validation against a wildcard
+      model list; the unit tests read the generated source as text.
+    skill_change: none
+
+  - id: MHM-DF-02
+    found: "2026-12-01"
+    summary: >-
+      tests/test_observability_scaffold.py required the generated runner to
+      contain `stop-server.py` and to not import `signal`. The assertion pinned
+      the old stop mechanism rather than the rule behind it (never signal a pid
+      read back from a file).
+    origin: product
+    anchor: Internal.FinishRun
+    area: "how the run stops the server it started"
+    channel: the-suite
+    effect: "faithful red on a contract change"
+    status: fixed
+    fixed_in: c21e5f0
+    pinned_by: "tests/test_observability_scaffold.py::ObservabilityScaffoldTests::test_all_variants_generate_the_default_observability_contract"
+    skill_change: none
+
+  - id: MHM-DF-03
+    found: "2026-12-01"
+    summary: >-
+      Scaffolded projects do not git-ignore the server's address record
+      (`<experiment>/.meta-harness/server.json`), so it shows as untracked after
+      every LLM run. The same was true of `.acp-server/` before the migration.
+    origin: product
+    anchor: Internal.InitProject
+    area: "init_project writes no ignore rules for run-time state"
+    channel: operator-running-own-instrument
+    channel_note: "git status in a throwaway project after one evolve run"
+    effect: "noise in the freeze / complete commits; a stale address can be committed"
+    status: open
+    pin_note: "Not pinned."
+    skill_change: none
+
+  - id: MHM-DF-04
+    found: "2026-12-01"
+    summary: >-
+      test_graph/sdk and test_graph/build-logic were committed symlinks to
+      `../../test_graph/project_sdk_sources`, which exists only inside an
+      integration-repository layout. In a standalone checkout both dangled and
+      no graph could be discovered or run.
+    origin: instrument
+    anchor: UNMODELED/test-graph-bindings
+    area: "how the test graph finds its SDK and build logic"
+    channel: operator-doing-the-work
+    effect: "the graph could not look: neither green nor red was available"
+    status: fixed
+    fixed_in: "this change: managed bindings from test_graph/provider-bindings.json"
+    pin_note: "Not pinned. `discover.py` lists the graph again; nothing asserts it in CI."
+    skill_change: none
+
+  - id: MHM-DF-05
+    found: "2026-12-01"
+    summary: >-
+      .github/workflows/openevolve-gemini-test-graph.yml discovers and runs a
+      graph named `openevolveGeminiSmoke`. test_graph/build.gradle.kts defines
+      only `hyperAllVariantClaudeObservability`.
+    origin: instrument
+    anchor: UNMODELED/ci-workflow
+    area: "the one CI workflow"
+    channel: operator-doing-the-work
+    effect: UNDECIDED
+    status: open
+    pin_note: "Not pinned. The workflow has not been run since the graph was renamed, as far as this record knows."
+    skill_change: none
+
+  - id: MHM-DF-06
+    found: "2026-12-01"
+    summary: >-
+      `tla-spec-dev scaffold project` (minimum baseline, no --full) writes
+      tests/test_program_model_onboarding.py containing
+      test_external_view_is_modeled and
+      test_testgraph_bindings_cover_external_actions, which read External.tla
+      and testgraph_bindings.yml. The minimum baseline creates neither, and the
+      file's own docstring says the optional layer "is not checked here".
+    origin: instrument
+    anchor: UNMODELED/spec-scaffold
+    area: "skills/spec-double-2/scripts/onboard_program_model.py, the onboarding test body (the two tests at about lines 1277 and 1284 are emitted whether or not `full` is set)"
+    channel: operator-doing-the-work
+    effect: "false red: two failing tests in a freshly scaffolded, valid baseline"
+    status: worked-around
+    workaround: "the two tests were removed from this repository's copy"
+    skill_change: UNDECIDED
+
+  - id: MHM-DF-07
+    found: "2026-12-01"
+    summary: >-
+      skills/test-graph/scripts/migrate-bindings.py starts with
+      `#!/usr/bin/env python3` and imports tomllib. Where the first python3 on
+      PATH is older than 3.11 it dies with ModuleNotFoundError before printing
+      its usage.
+    origin: instrument
+    anchor: UNMODELED/test-graph-scripts
+    area: "the script's interpreter selection"
+    channel: operator-doing-the-work
+    effect: "false red: reads as a broken script, is a too-old interpreter"
+    status: worked-around
+    workaround: "ran it with a Python 3.13 first on PATH"
+    skill_change: UNDECIDED

@@ -1,0 +1,171 @@
+# THE TYPED ATTRIBUTION RECORD: bins, REACH, BLIND and PRICE.
+#
+# CATCH rows (a defect that was found) are in specs/deferred_findings.yaml.
+# This file holds the negative space: where an invariant is not enforced, what a
+# green could never have caught, and what a change was priced at beforehand.
+# Schema: the spec-double-2 skill, references/bug_attribution.md sections 5-7c.
+#
+# The anchor for every row is the program model in specs/program_model:
+# `Internal.<Action>` or one of the bins below.
+#
+# Two rules from that page hold here:
+#   * an empty `unenforced_on` or `could_not_have_caught` is a CLAIM, never a
+#     default. Where nothing was enumerated the value is the literal UNDECIDED.
+#   * a bin keeps counting whatever its disposition. Deferral is not closure.
+#
+# Seeded 2026-12-01 from the meta-harness migration (PR #10). Nothing reads
+# this file mechanically and nothing gates on it.
+
+schema_version: 1
+
+# ---------------------------------------------------------------------
+# BINS: where findings accumulate outside the model.
+# disposition: MODELABLE | DEFERRED | RECORD-ONLY | UNDECIDED
+# kind: product (the skill's own behaviour) | validation (an instrument)
+# ---------------------------------------------------------------------
+bins:
+
+  UNMODELED/project-lock:
+    kind: product
+    disposition: MODELABLE
+    note: >-
+      scripts/project_lock.py takes a git-backed lock around the scaffold
+      scripts. The model treats NewExperiment and BranchExperiment as atomic,
+      so two agents scaffolding at once is not a modeled interleaving.
+    findings: []
+
+  UNMODELED/quota-failover:
+    kind: product
+    disposition: MODELABLE
+    note: >-
+      code/openevolve_capacity.py: model cooldowns parsed from provider quota
+      errors. Whether meta-harness surfaces those errors in the shape the
+      parser expects is unverified.
+    findings: []
+
+  UNMODELED/skill-prose:
+    kind: product
+    disposition: DEFERRED
+    blocker: >-
+      No eval suite exercises an agent following SKILL.md. `claude plugin eval`
+      can run one; this repository's suite is specs/evals and has no scored
+      round yet.
+    note: "Defects in what the 3,000-line SKILL.md leads an agent to do."
+    findings: []
+
+  UNMODELED/harness-telemetry:
+    kind: product
+    disposition: DEFERRED
+    blocker: >-
+      meta-harness emits no OpenTelemetry (it tracks this as MH-13), so nothing
+      can observe the LLM server's side of a run through the monitoring
+      cluster.
+    findings: []
+
+  UNMODELED/test-graph-bindings:
+    kind: validation
+    disposition: RECORD-ONLY
+    findings: [MHM-DF-04]
+
+  UNMODELED/test-graph-scripts:
+    kind: validation
+    disposition: RECORD-ONLY
+    findings: [MHM-DF-07]
+
+  UNMODELED/ci-workflow:
+    kind: validation
+    disposition: RECORD-ONLY
+    findings: [MHM-DF-05]
+
+  UNMODELED/spec-scaffold:
+    kind: validation
+    disposition: RECORD-ONLY
+    findings: [MHM-DF-06]
+
+# ---------------------------------------------------------------------
+# REACH: an invariant, and the surfaces it does not cover.
+# ---------------------------------------------------------------------
+reach:
+
+  - invariant: "Internal.ServerBelongsToARunningLlmExperiment: no LLM server outlives the run that started it"
+    enforced_on:
+      - "the `finally` block of _run_evolution in both evolve run templates: normal exit, an exception, and Ctrl-C"
+    unenforced_on:
+      - "the runner killed by SIGTERM or SIGKILL: Python does not run `finally` for either, so the server is orphaned"
+      - "a server started by hand from the SKILL.md snippet: nothing stops it"
+      - "the hard-kill fallback inside _stop_meta_harness: terminate/kill of the server does not reap the agent processes it spawned"
+    enumerated_by: >-
+      read every exit path of code-run-experiment.py (evolve variant). The
+      test graph's own cleanup in test_graph/support/hyper_run_support.py
+      covers the SIGTERM case for graph runs only.
+    skill_change: none
+
+  - invariant: "Internal.CustodyIsFrozenAtScaffold: an experiment runs the tools it was scaffolded with"
+    enforced_on:
+      - "code/pyproject.toml points `python-exp` at ./vendored/python_exp, copied at scaffold or branch time"
+    unenforced_on: UNDECIDED
+    enumerated_by: >-
+      not enumerated. Nothing was found that stops a later edit to vendored/ or
+      a re-point of the uv source; the rule is stated in prose in the
+      pyproject comment and references/chain-of-custody.md.
+    skill_change: none
+
+  - invariant: "Internal.EvidenceIsExperimentLocal: LLM evidence lands under the experiment's own data/"
+    enforced_on:
+      - "_start_meta_harness sets MH_EVIDENCE_ROOT to data/meta-harness/evidence"
+    unenforced_on:
+      - "a `meta-harness.toml` in the experiment root with its own [evidence] root: precedence between the file and the variable was not checked"
+      - "a non-local `api_base`: no server is started and no evidence is written at all"
+    enumerated_by: "read _start_meta_harness and the meta-harness serve help text"
+    skill_change: none
+
+# ---------------------------------------------------------------------
+# BLIND: a green, and what it could never have caught.
+# ---------------------------------------------------------------------
+blind:
+
+  - case: "tests/test_observability_scaffold.py"
+    passes: true
+    could_not_have_caught: >-
+      any defect in what the generated runner DOES. It scaffolds each variant
+      and asserts on the generated source as text; only the default variant's
+      entry point is executed, and no LLM path is. MHM-DF-01 was invisible to
+      it.
+    why: "the fixture never starts a server"
+    skill_change: none
+
+  - case: "test graph node hyper.observability.evidence"
+    passes: UNDECIDED
+    could_not_have_caught: >-
+      anything about the LLM server's behaviour during a run. Since the
+      migration it asserts the graph's and the experiments' telemetry only;
+      the harness is not in expected_services.
+    why: "meta-harness emits no telemetry to assert on (bin UNMODELED/harness-telemetry)"
+    note: "Not run since the migration; `passes` is UNDECIDED, not true."
+    skill_change: none
+
+  - case: "TLC over specs/program_model/Internal.tla"
+    passes: true
+    could_not_have_caught: >-
+      that the scripts implement the model. No adapter binds an action to
+      code. In particular FinishRun is modeled as always stopping the server,
+      and the first REACH row lists three exits where the code does not.
+    why: "the baseline is the minimum layer: a model, with no generated cases"
+    skill_change: none
+
+  - case: "the two manual end-to-end runs recorded in PR #10"
+    passes: true
+    could_not_have_caught: >-
+      anything that needs more than one iteration, more than one experiment at
+      a time, a branch from a parent, a resumed checkpoint, a provider other
+      than Claude, or a quota error.
+    why: "one iteration of each variant, run once, by hand"
+    skill_change: none
+
+# ---------------------------------------------------------------------
+# PRICE: declared before, measured after.
+# ---------------------------------------------------------------------
+price: UNDECIDED
+price_note: >-
+  No change has been priced in this record yet. The first is the CLI rework
+  epic, whose price is declared in its issue before work starts.

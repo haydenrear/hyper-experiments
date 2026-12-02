@@ -127,9 +127,12 @@ jobs:
           jbang --version
           "$PYTHON_313" --version
 
-      - name: Install test-graph skill
+      - name: Install the tla-spec-dev plugin (ships the test-graph skill)
         run: |
-          skill-manager install -y github:haydenrear/test_graph_skill
+          skill-manager install -y github:haydenrear/tla-spec-dev-plugin
+          TEST_GRAPH_SKILL_HOME="$SKILL_MANAGER_HOME/plugins/tla-spec-dev/skills/test-graph"
+          test -d "$TEST_GRAPH_SKILL_HOME"
+          echo "TEST_GRAPH_SKILL_HOME=$TEST_GRAPH_SKILL_HOME" >> "$GITHUB_ENV"
 
       - name: Install meta-harness
         env:
@@ -157,22 +160,23 @@ jobs:
             /Users/hayde/.skill-manager/bin/cli
           key: ${{ runner.os }}-skill-manager-tools-v1
 
-      - name: Validate scaffold symlinks resolve to skill-manager installs
+      - name: Prepare managed test-graph bindings
         run: |
-          test "$(readlink test_graph/sdk)" = "$SKILL_MANAGER_HOME/skills/test-graph/project_sdk_sources/sdk"
-          test "$(readlink test_graph/build-logic)" = "$SKILL_MANAGER_HOME/skills/test-graph/project_sdk_sources/build-logic"
-          test -d "$SKILL_MANAGER_HOME/skills/test-graph/project_sdk_sources/sdk"
+          "$TEST_GRAPH_SKILL_HOME/scripts/prepare-bindings.py"
+          test -d test_graph/sdk
+          test -d test_graph/build-logic
+          test -d test_graph/standard-nodes
           test -x "$META_HARNESS_BIN"
 
       - name: Discover and plan test graph
         run: |
-          "$SKILL_MANAGER_HOME/skills/test-graph/scripts/discover.py"
-          "$SKILL_MANAGER_HOME/skills/test-graph/scripts/discover.py" openevolveGeminiSmoke
+          "$TEST_GRAPH_SKILL_HOME/scripts/discover.py"
+          "$TEST_GRAPH_SKILL_HOME/scripts/discover.py" openevolveGeminiSmoke
 
       - name: Run OpenEvolve Gemini test graph
         working-directory: test_graph
         run: |
-          "$SKILL_MANAGER_HOME/skills/test-graph/scripts/run.py" openevolveGeminiSmoke
+          "$TEST_GRAPH_SKILL_HOME/scripts/run.py" openevolveGeminiSmoke
 
       - name: Upload validation reports
         if: always()
