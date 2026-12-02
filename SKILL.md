@@ -24,8 +24,8 @@ This skill is designed so an LLM can operate the experiment loop with minimal am
 ## Installation & runtime dependencies
 
 This skill is **installable via skill-manager**, which handles both
-the CLI dependency (`tb-query`) and the MCP server dependency
-(`runpod`) declared in `skill-manager.toml`.
+the CLI dependencies (`tb-query`, `meta-harness`) and the MCP server
+dependency (`runpod`) declared in `skill-manager.toml`.
 
 ### Recommended install
 
@@ -39,6 +39,21 @@ for the mechanics. If you don't have a RunPod account or don't plan
 to use the runpod MCP tools, omit the prefix; the install still
 succeeds but runpod is registered without being deployed (you can
 deploy it later via `deploy_mcp_server` once a key is available).
+
+### `meta-harness` CLI dependency
+
+The `evolve` and `openevolve-agentic-fitness` variants talk to their
+LLMs through `meta-harness serve` (see "Prerequisite: the meta-harness
+server"). The skill declares it as a `skill-script:` CLI dep, so
+`skill-manager install hyper-experiments` runs
+`skill-scripts/install-meta-harness.sh`, which builds the binary with
+`cargo install --locked` at the commit pinned in that script and links
+it to `$SKILL_MANAGER_HOME/bin/cli/meta-harness`. This needs a Rust
+toolchain (`cargo`) and read access to the meta-harness repository.
+
+To use a local build instead, set `META_HARNESS_BIN` to the binary's
+path; the experiment runner checks that variable first. The `default`
+variant does not need meta-harness.
 
 ### `tb-query` CLI dependency
 
@@ -2762,8 +2777,8 @@ The variants today:
 | Variant   | Purpose                                                                 | Distinct files in `code/`                                                                |
 |-----------|-------------------------------------------------------------------------|------------------------------------------------------------------------------------------|
 | `default` | Conventional ML run (PyTorch + tensorboard + custom train loop).        | `pyproject.toml`, `run_experiment.py`, `run_config.json`, `check_regressions.py`.        |
-| `evolve`  | OpenEvolve evolutionary loop (LLM mutates a seed program iteratively).  | All of the above plus `initial_program.py`, `evaluator.py`, `config.yaml`, `openevolve_db.py`. `pyproject.toml` depends on `openevolve` instead of `torch`, registers an `openevolve-db` console script, and the default `config.yaml`'s `llm.api_base` expects the `acp-cdc-ai-python` skill's local OpenAI-compatible server to be running. |
-| `openevolve-agentic-fitness` | OpenEvolve loop with ACP-backed agentic fitness research reranking. | Same OpenEvolve files as `evolve`, but `config.yaml` defaults to `GEMINI_gemini-2.5-flash`, enables `fitness.algo: agentic`, writes score research events to `logs/fitness_events/`, and creates a fresh ACP harness session per research epoch. |
+| `evolve`  | OpenEvolve evolutionary loop (LLM mutates a seed program iteratively).  | All of the above plus `initial_program.py`, `evaluator.py`, `config.yaml`, `openevolve_db.py`. `pyproject.toml` depends on `openevolve` instead of `torch`, registers an `openevolve-db` console script, and the default `config.yaml`'s `llm.api_base` is a localhost sentinel that `run_experiment.py` binds to an experiment-local `meta-harness serve`. |
+| `openevolve-agentic-fitness` | OpenEvolve loop with harness-backed agentic fitness research reranking. | Same OpenEvolve files as `evolve`, but `config.yaml` defaults to `GEMINI_gemini-2.5-flash`, enables `fitness.algo: agentic`, writes score research events to `logs/fitness_events/`, and creates a fresh meta-harness session per research epoch. |
 
 **Where the variant is stored:**
 
@@ -2812,13 +2827,13 @@ for hyper-experiments:
   Evolve experiments also ship `code/prompt-templates/diff_user.txt`,
   which overrides OpenEvolve's default diff prompt with a strict
   "return only diff blocks; do not use write tools" contract for
-  ACP-backed coding agents while keeping OpenEvolve's native
+  harness-backed coding agents while keeping OpenEvolve's native
   `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE` marker format.
   Keep the output contract and marker format intact when customizing
   the experiment prompt.
 - **Model-capacity failover** (`code/openevolve_capacity.py`): the
   `llm.models` list in `code/config.yaml` is treated as priority
-  order. If a model returns an ACP/Google-style quota message like
+  order. If a model returns a Google-style quota message like
   "capacity ... reset after 15h2m49s", the runner records
   `<experiment>/data/openevolve_model_capacity.json`, skips that model
   until the parsed reset time, and tries the next configured model. If
@@ -2839,20 +2854,20 @@ for hyper-experiments:
   scaffold without making any LLM call. The scaffolder's `--smoke`
   flag sets this automatically for evolve experiments.
 - **Required env**: `OPENAI_API_KEY` (used regardless of provider; the
-  default local ACP server usually ignores it, and `run_experiment.py`
+  default local meta-harness server ignores it, and `run_experiment.py`
   fills a sentinel when unset). Never commit real provider keys.
 
-#### Prerequisite: the ACP-backed OpenAI-compatible server
+#### Prerequisite: the meta-harness server
 
 The default `code/config.yaml` points `llm.api_base` at
 `http://localhost:8000/v1` and names `GEMINI_*` models. That endpoint
-is **not OpenAI** — it is the local OpenAI-compatible HTTP server
-provided by the **`acp-cdc-ai-python`** skill, which proxies
-chat-completion requests onto an Agent Client Protocol (ACP) wrapper
-around the selected backend CLI. The model prefix selects the route:
-`GEMINI_*` uses `gemini --acp`, `CLAUDE_*` uses `claude code`,
-`OPEN_AI_*` uses `codex`, and `OLLAMA_*` uses local Ollama via the
-Claude ACP wrapper.
+is **not OpenAI** — it is **`meta-harness serve`**, a Rust proxy that
+exposes an OpenAI-compatible frontend, drives the selected agent
+harness behind it, and records every execution as immutable evidence.
+The model prefix selects the provider: `GEMINI_*` runs `gemini --acp`,
+`CLAUDE_*` runs `claude-agent-acp`, `OPEN_AI_*` runs `codex-acp`, and
+`OLLAMA_*` / `VLLM_*` forward to an OpenAI-compatible backend. Run
+`meta-harness providers` to see the table a process actually resolved.
 
 The default Gemini priority list intentionally avoids Pro models and
 matches the currently available Gemini CLI flash/lite choices:
@@ -2862,51 +2877,54 @@ matches the currently available Gemini CLI flash/lite choices:
 - `GEMINI_gemini-2.5-flash`
 - `GEMINI_gemini-2.5-flash-lite`
 
-`run_experiment.py` probes the local server's `/v1/models` endpoint
-before starting OpenEvolve, prints the configured priority list and the
-server-advertised model ids, and exits with a clear error if
-`config.yaml` names a model the ACP server does not advertise.
+`run_experiment.py` probes the server's `/v1/models` endpoint before
+starting OpenEvolve, prints the configured priority list and the
+server's model routes, and exits with a clear error if `config.yaml`
+names a model no provider routes. Until a provider's catalog has been
+discovered the server advertises one wildcard per provider
+(`CLAUDE_*`), so this check catches a wrong prefix, not a wrong model
+name. To list concrete ids, run
+`meta-harness models --provider <name>` against a running server.
 
-This skill declares `acp-cdc-ai-python` as a `skill_references` entry
-in `skill-manager.toml`, so installing hyper-experiments via
-skill-manager pulls it transitively. Before launching ANY evolve
-experiment that uses the default `api_base`, start a fresh server for
-that specific experiment via the skill's CLI (do NOT hand-launch the
-underlying Python entry point — the launcher resolves `uv`, runs
-`uv sync --extra server`, picks a free port, and writes a server-info
-file the experiment can probe):
+**You do not start the server by hand.** `uv run run-openevolve` does
+the whole lifecycle for a localhost `api_base`:
+
+1. resolves the binary from `META_HARNESS_BIN`, then `meta-harness` on
+   PATH, then `$SKILL_MANAGER_HOME/bin/cli/meta-harness`;
+2. starts `meta-harness --project-root <experiment> serve --port 0`,
+   so the OS picks a free port and two experiments never collide;
+3. waits with `meta-harness wait-ready`, which reads
+   `<experiment>/.meta-harness/server.json` and polls `/readyz`;
+4. rewrites the in-process OpenEvolve `api_base` to the bound address;
+5. sends SIGINT when the run exits, which shuts the server down
+   gracefully along with the agent processes it spawned.
+
+Evidence is experiment data. The runner sets `MH_EVIDENCE_ROOT` so
+each execution's `manifest.json` and `events.jsonl`, plus the durable
+`evidence.sqlite3`, land under
+`<experiment>/data/meta-harness/evidence/`. Server stdout/stderr go to
+`<experiment>/data/meta-harness/process/`. Keep these
+experiment-local so every OpenEvolve run carries its own LLM evidence
+and server diagnostics. `<experiment>/.meta-harness/` holds only the
+server's address record and is not evidence.
+
+To inspect a run's server after the fact, or to drive one manually:
 
 ```bash
 # Run from the project root (the dir containing hyper-experiments.md).
 EXP_DIR="experiments/families/<family>/<exp-NNNN>-<slug>"
-mkdir -p "$EXP_DIR/data/acp-openai-server/process"
-"$SKILL_MANAGER_HOME/skills/acp-cdc-ai-python/scripts/start-server.py" \
-    --project-root "$EXP_DIR" \
-    --host 127.0.0.1 \
-    --log-dir data/acp-openai-server/jsonl \
-    > "$EXP_DIR/data/acp-openai-server/process/stdout.log" \
-    2> "$EXP_DIR/data/acp-openai-server/process/stderr.log" &
+MH_EVIDENCE_ROOT="$EXP_DIR/data/meta-harness/evidence" \
+    meta-harness --project-root "$EXP_DIR" serve --port 0 &
+meta-harness --project-root "$EXP_DIR" wait-ready
+meta-harness --project-root "$EXP_DIR" models --provider claude
 ```
 
-The launcher writes `<experiment>/.acp-server/server.json` with the
-live `host`, `port`, and `pid`. `code/run_experiment.py` probes this
-file before importing openevolve, rewrites the local `api_base` to the
-recorded port for the in-process OpenEvolve config, and exits with a
-helpful error if the marker is missing or stale — keeping
-`OPENAI_API_KEY` set to the local sentinel is not enough on its own;
-the server must actually be up. The ACP conversation JSONL traces live
-under `<experiment>/data/acp-openai-server/jsonl/`; the server
-process's stdout/stderr live under
-`<experiment>/data/acp-openai-server/process/`. Keep these
-experiment-local so every OpenEvolve run carries its own LLM trace and
-server diagnostics.
-
 Re-point `llm.api_base` to a real OpenAI/Anthropic/Gemini endpoint
-when you want to bypass the local ACP layer; then a real
-`OPENAI_API_KEY` is required and the ACP server is not. The local
-path is the default because it routes every evolve experiment through
-the same chain-of-custody-safe wrapper and keeps API spend on the
-operator's existing CLI subscription rather than per-token billing.
+when you want to bypass meta-harness; then a real `OPENAI_API_KEY` is
+required and no local server is started. The local path is the default
+because it routes every evolve experiment through the same
+evidence-preserving proxy and keeps API spend on the operator's
+existing CLI subscription rather than per-token billing.
 
 #### OpenEvolve database — one per experiment, shareable on branch
 

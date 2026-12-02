@@ -173,9 +173,13 @@ class ObservabilityScaffoldTests(unittest.TestCase):
                             best_program,
                         )
                         self.assertIn("observability.flush(", best_program)
-                        self.assertIn("stop-server.py", run_source)
-                        self.assertNotIn("import signal", run_source)
-                        self.assertNotIn("os.kill(pid, signal.", run_source)
+                        # The runner owns its meta-harness child and stops it
+                        # through that handle. It must never signal a pid it
+                        # read back from a file, which may have been reused.
+                        self.assertIn('"wait-ready"', run_source)
+                        self.assertIn("proc.send_signal(signal.SIGINT)", run_source)
+                        self.assertNotIn("os.kill(", run_source)
+                        self.assertNotIn("start-server.py", run_source)
 
     def _run_generated_default_entrypoint(self, code: Path) -> None:
         class FakeObservability:

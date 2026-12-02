@@ -31,17 +31,21 @@ Required environment:
                         # of the box. Override with a real key when
                         # `api_base` points at a paid provider.
 
-Local ACP service:
+Local meta-harness server:
 
-    The default `config.yaml` points at the ACP-backed
-    OpenAI-compatible HTTP server provided by the
-    `acp-cdc-ai-python` skill (a transitive skill_reference of
-    hyper-experiments). When `config.yaml` points at localhost, this
-    script starts one experiment-local ACP server, waits for it to
-    become ready, overrides the loaded OpenEvolve config object with
-    the auto-picked port, sends ACP JSONL traces to
-    `data/acp-openai-server/jsonl/`, and stops the server when the
-    OpenEvolve run exits.
+    The default `config.yaml` points at a local OpenAI-compatible
+    server. That server is `meta-harness serve`: a Rust proxy that
+    routes chat completions onto an ACP agent (Claude, Codex, Gemini)
+    or an OpenAI-compatible backend, and records every execution as
+    immutable evidence. When `config.yaml` points at localhost, this
+    script starts one experiment-local `meta-harness serve --port 0`,
+    waits for it with `meta-harness wait-ready`, overrides the loaded
+    OpenEvolve config object with the port the OS picked, writes
+    per-execution evidence to `data/meta-harness/evidence/`, and stops
+    the server when the OpenEvolve run exits.
+
+    The binary is resolved from `META_HARNESS_BIN`, then `meta-harness`
+    on PATH, then `$SKILL_MANAGER_HOME/bin/cli/meta-harness`.
 
 `run_baselines()` runs before the evolutionary search and is a no-op by
 default — see `run_experiment.py` (default variant) and SKILL.md for the
@@ -58,8 +62,11 @@ flag to verify reproducibility without spending API credits.
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import json
 import os
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -84,15 +91,15 @@ RUN_CONFIG_PATH = CODE_DIR / "run_config.json"
 # require the user to export a real key.
 LOCAL_API_BASE_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0")
 
-# Marker file the `acp-cdc-ai-python` skill's launcher drops under this
-# experiment's root every time it starts. Lets us probe whether the
-# server the default `config.yaml` expects is actually up without making
-# a network call. The marker also carries the auto-picked port, so
-# evolve experiments can run one ACP server per experiment without
-# hard-coding port 8000 everywhere.
-ACP_SERVER_INFO_FILENAME = ".acp-server/server.json"
+# `meta-harness serve` writes this record under the experiment root once
+# its listener is bound. It carries the port the OS picked for
+# `--port 0`, so each evolve experiment runs its own server without a
+# hard-coded port. `meta-harness wait-ready` reads it for us.
+META_HARNESS_SERVER_INFO_FILENAME = ".meta-harness/server.json"
 EXPERIMENT_ROOT_MARKER = "index.md"
-ACP_SERVER_READY_TIMEOUT_SECONDS = 180
+META_HARNESS_READY_TIMEOUT_SECONDS = 180
+META_HARNESS_READY_POLL_SECONDS = 5
+META_HARNESS_STOP_TIMEOUT_SECONDS = 15
 
 
 def load_run_config() -> dict:
@@ -150,181 +157,175 @@ def _api_base_is_local(api_base: str | None) -> bool:
     return any(host in api_base for host in LOCAL_API_BASE_HOSTS)
 
 
-def _acp_skill_home() -> Path:
-    raw = os.environ.get("ACP_CDC_AI_PYTHON_SKILL_HOME")
+def _meta_harness_bin() -> str:
+    """Locate the meta-harness binary.
+
+    Order: `META_HARNESS_BIN`, `meta-harness` on PATH, then the
+    skill-manager CLI directory (where the hyper-experiments skill's
+    installer puts it).
+    """
+    raw = os.environ.get("META_HARNESS_BIN")
     if raw:
-        return Path(raw).expanduser().resolve()
+        path = Path(raw).expanduser()
+        if not path.exists():
+            raise RuntimeError(f"META_HARNESS_BIN={raw} does not exist")
+        return str(path.resolve())
+    found = shutil.which("meta-harness")
+    if found:
+        return found
     sm_home = Path(os.environ.get("SKILL_MANAGER_HOME", str(Path.home() / ".skill-manager")))
-    return sm_home / "skills" / "acp-cdc-ai-python"
+    managed = sm_home / "bin" / "cli" / "meta-harness"
+    if managed.exists():
+        return str(managed)
+    raise RuntimeError(
+        "meta-harness binary not found. Install the hyper-experiments skill "
+        "through skill-manager (it installs meta-harness), put `meta-harness` "
+        "on PATH, or set META_HARNESS_BIN."
+    )
 
 
-def _read_acp_server_info(experiment_root: Path) -> dict | None:
-    info_path = experiment_root / ACP_SERVER_INFO_FILENAME
-    if not info_path.exists():
-        return None
-    try:
-        return json.loads(info_path.read_text())
-    except json.JSONDecodeError:
-        return None
-
-
-def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-
-
-def _wait_for_acp_server(experiment_root: Path, proc: subprocess.Popen) -> dict:
-    deadline = time.time() + ACP_SERVER_READY_TIMEOUT_SECONDS
-    last_info: dict | None = None
+def _wait_for_meta_harness(
+    binary: str,
+    experiment_root: Path,
+    proc: subprocess.Popen,
+) -> dict:
+    """Block until the server answers `/readyz`, or it exits, or we time out."""
+    deadline = time.time() + META_HARNESS_READY_TIMEOUT_SECONDS
+    last: str = ""
     while time.time() < deadline:
         if proc.poll() is not None:
-            raise RuntimeError(f"ACP server exited early with code {proc.returncode}")
-        info = _read_acp_server_info(experiment_root)
-        if info:
-            last_info = info
-            try:
-                pid = int(info["pid"])
-                host = str(info["host"])
-                port = int(info["port"])
-            except (KeyError, TypeError, ValueError):
-                time.sleep(1)
-                continue
-            if not _pid_alive(pid):
-                time.sleep(1)
-                continue
-            url = f"http://{host}:{port}/v1/models"
-            try:
-                with urllib.request.urlopen(url, timeout=3) as resp:
-                    if 200 <= resp.status < 500:
-                        return {"host": host, "port": port, "pid": pid}
-            except (OSError, urllib.error.URLError):
-                time.sleep(1)
-                continue
-        time.sleep(1)
-    raise RuntimeError(f"ACP server did not become ready; last server info={last_info!r}")
+            raise RuntimeError(f"meta-harness exited early with code {proc.returncode}")
+        try:
+            waited = subprocess.run(
+                [
+                    binary,
+                    "--project-root",
+                    str(experiment_root),
+                    "wait-ready",
+                    "--timeout-seconds",
+                    str(META_HARNESS_READY_POLL_SECONDS),
+                ],
+                cwd=experiment_root,
+                capture_output=True,
+                text=True,
+                timeout=META_HARNESS_READY_POLL_SECONDS + 30,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            last = str(exc)
+            continue
+        last = (waited.stdout or waited.stderr).strip()
+        if waited.returncode != 0:
+            continue
+        try:
+            ready = json.loads(waited.stdout.strip().splitlines()[-1])
+        except (IndexError, json.JSONDecodeError):
+            continue
+        if ready.get("ready") and ready.get("base_url"):
+            return {
+                "base_url": str(ready["base_url"]).rstrip("/"),
+                "pid": ready.get("pid"),
+            }
+    raise RuntimeError(f"meta-harness did not become ready; last wait-ready output={last!r}")
 
 
-def _start_acp_server(
+def _start_meta_harness(
     run_config: dict,
     observability: ExperimentObservability,
 ) -> tuple[subprocess.Popen, dict]:
     experiment_root = _find_experiment_root(CODE_DIR)
     if experiment_root is None:
         raise RuntimeError(f"could not locate this experiment's root from {CODE_DIR}")
-    start_server = _acp_skill_home() / "scripts" / "start-server.py"
-    if not start_server.exists():
-        raise RuntimeError(
-            f"missing acp-cdc-ai-python launcher at {start_server}; "
-            "install the acp-cdc-ai-python skill or set ACP_CDC_AI_PYTHON_SKILL_HOME"
-        )
+    binary = _meta_harness_bin()
 
     data_dir = _resolve(run_config["paths"]["data"])
-    jsonl_dir = data_dir / "acp-openai-server" / "jsonl"
-    process_dir = data_dir / "acp-openai-server" / "process"
-    jsonl_dir.mkdir(parents=True, exist_ok=True)
+    evidence_dir = data_dir / "meta-harness" / "evidence"
+    process_dir = data_dir / "meta-harness" / "process"
+    evidence_dir.mkdir(parents=True, exist_ok=True)
     process_dir.mkdir(parents=True, exist_ok=True)
     stdout_path = process_dir / "stdout.log"
     stderr_path = process_dir / "stderr.log"
 
-    print(f"openevolve: starting ACP server with JSONL log dir={jsonl_dir}")
+    env = observability.subprocess_env(os.environ, stage="meta-harness-launch")
+    # Evidence is experiment data, so it lives under data/ with the rest
+    # of this run's outputs rather than in the server's state directory.
+    env["MH_EVIDENCE_ROOT"] = str(evidence_dir)
+
+    print(f"openevolve: starting meta-harness ({binary}) with evidence dir={evidence_dir}")
     with stdout_path.open("ab") as out, stderr_path.open("ab") as err:
         proc = subprocess.Popen(
             [
-                str(start_server),
+                binary,
                 "--project-root",
                 str(experiment_root),
+                "serve",
                 "--host",
                 "127.0.0.1",
-                "--log-dir",
-                str(jsonl_dir),
+                "--port",
+                "0",
             ],
             cwd=experiment_root,
             stdout=out,
             stderr=err,
-            env=observability.subprocess_env(
-                os.environ,
-                stage="acp-server-launch",
-            ),
+            env=env,
         )
     try:
-        info = _wait_for_acp_server(experiment_root, proc)
+        info = _wait_for_meta_harness(binary, experiment_root, proc)
     except RuntimeError as e:
-        _stop_acp_server(proc)
+        _stop_meta_harness(proc)
         raise RuntimeError(
-            f"{e}. See {stdout_path} and {stderr_path} for launcher output."
+            f"{e}. See {stdout_path} and {stderr_path} for server output."
         ) from e
     print(
-        f"openevolve: ACP server ready "
-        f"(host={info['host']!r} port={info['port']!r} pid={info['pid']})."
+        f"openevolve: meta-harness ready "
+        f"(base_url={info['base_url']!r} pid={info['pid']})."
     )
     return proc, {
         **info,
-        "info_path": str(experiment_root / ACP_SERVER_INFO_FILENAME),
-        "jsonl_dir": str(jsonl_dir),
+        "info_path": str(experiment_root / META_HARNESS_SERVER_INFO_FILENAME),
+        "evidence_dir": str(evidence_dir),
         "stdout_path": str(stdout_path),
         "stderr_path": str(stderr_path),
     }
 
 
-def _stop_acp_server(proc: subprocess.Popen | None) -> None:
-    if proc is None:
+def _stop_meta_harness(proc: subprocess.Popen | None) -> None:
+    """Stop the server this script started.
+
+    `meta-harness serve` shuts down gracefully on SIGINT and takes the
+    agent processes it spawned with it. `proc` is the server itself, not
+    a wrapper, so signalling it directly is safe.
+    """
+    if proc is None or proc.poll() is not None:
         return
-    experiment_root = _find_experiment_root(CODE_DIR)
-    stop_server = _acp_skill_home() / "scripts" / "stop-server.py"
-    if experiment_root is None or not stop_server.exists():
-        print(
-            "warning: cannot safely stop ACP server because its managed "
-            "stop command is unavailable",
-            file=sys.stderr,
-        )
-        return
+    proc.send_signal(signal.SIGINT)
     try:
-        stopped = subprocess.run(
-            [
-                str(stop_server),
-                "--project-root",
-                str(experiment_root),
-                "--stop-timeout",
-                "10",
-            ],
-            cwd=experiment_root,
-            timeout=45,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f"warning: ACP managed stop failed: {exc}", file=sys.stderr)
-        return
-    if stopped.returncode != 0:
-        print(
-            f"warning: ACP managed stop exited {stopped.returncode}",
-            file=sys.stderr,
-        )
-        return
-    try:
-        proc.wait(timeout=10)
+        proc.wait(timeout=META_HARNESS_STOP_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         print(
-            "warning: ACP launcher remained after managed stop; refusing "
-            "unsafe PID-only signalling",
+            "warning: meta-harness did not stop on SIGINT; terminating",
             file=sys.stderr,
         )
-        return
-    print("openevolve: stopped ACP server and registered agent processes")
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    print("openevolve: stopped meta-harness")
 
 
-def _bind_local_api_base_to_acp_server(cfg, server_info: dict | None) -> str | None:
-    """Use the experiment-local ACP server's actual host/port."""
+def _bind_local_api_base_to_meta_harness(cfg, server_info: dict | None) -> str | None:
+    """Use the experiment-local meta-harness server's actual address."""
     api_base = getattr(cfg.llm, "api_base", None)
     if server_info is None:
         return api_base
-    api_base = f"http://{server_info['host']}:{server_info['port']}/v1"
+    api_base = f"{server_info['base_url']}/v1"
     cfg.llm.api_base = api_base
     cfg.llm.update_model_params({"api_base": api_base}, overwrite=True)
+    # The OpenEvolve fork still names these fields after acp-cdc-ai-python.
+    # meta-harness accepts the same `/v1/harness-greeting` request, so the
+    # fields now carry the meta-harness address.
     fitness = getattr(cfg, "fitness", None)
     agentic = getattr(fitness, "agentic", None) if fitness is not None else None
     if agentic is not None and getattr(agentic, "acp_cdc_ai_python", False):
@@ -332,7 +333,7 @@ def _bind_local_api_base_to_acp_server(cfg, server_info: dict | None) -> str | N
         experiment_root = _find_experiment_root(CODE_DIR)
         if experiment_root is not None and not agentic.acp_cdc_ai_python_cwd:
             agentic.acp_cdc_ai_python_cwd = str(experiment_root)
-    print(f"openevolve: using experiment-local ACP api_base={api_base}")
+    print(f"openevolve: using experiment-local meta-harness api_base={api_base}")
     return api_base
 
 
@@ -375,24 +376,30 @@ def _validate_configured_models(api_base: str | None, cfg) -> None:
     available = _server_model_ids(api_base)
     if available is None:
         return
-    print("openevolve: ACP/server available models:")
+    print("openevolve: server model routes:")
     for name in available:
         print(f"  - {name}")
-    available_set = set(available)
-    missing = [name for name in configured if name not in available_set]
+    # meta-harness advertises a wildcard per provider (`CLAUDE_*`) until a
+    # catalog has been discovered, so match with fnmatch, not equality.
+    missing = [
+        name
+        for name in configured
+        if not any(fnmatch.fnmatchcase(name, pattern) for pattern in available)
+    ]
     if missing:
         print(
-            "error: config.yaml names model(s) the ACP/OpenAI-compatible "
-            "server did not advertise:",
+            "error: config.yaml names model(s) the OpenAI-compatible "
+            "server does not route:",
             file=sys.stderr,
         )
         for name in missing:
             print(f"  - {name}", file=sys.stderr)
         print(
-            "       Update code/config.yaml llm.models to one of the "
-            "available model ids above. For Gemini through acp-cdc-ai-python, "
-            "use the GEMINI_ prefix plus the Gemini CLI model name, e.g. "
-            "GEMINI_gemini-2.5-flash.",
+            "       Update code/config.yaml llm.models to a routed model id. "
+            "meta-harness routes by prefix (CLAUDE_, OPEN_AI_, GEMINI_, "
+            "OLLAMA_, VLLM_) followed by the provider's own model name, e.g. "
+            "GEMINI_gemini-2.5-flash. List concrete ids with "
+            "`meta-harness models --provider <name>`.",
             file=sys.stderr,
         )
         raise SystemExit(1)
@@ -452,11 +459,11 @@ async def _run_evolution(
     try:
         api_base = getattr(cfg.llm, "api_base", None)
         if _api_base_is_local(api_base):
-            server_proc, server_info = _start_acp_server(
+            server_proc, server_info = _start_meta_harness(
                 run_config,
                 observability,
             )
-        api_base = _bind_local_api_base_to_acp_server(cfg, server_info)
+        api_base = _bind_local_api_base_to_meta_harness(cfg, server_info)
         _validate_configured_models(api_base, cfg)
         _ensure_api_key_for_local(api_base)
         iterations = oe_cfg.get("iterations") or cfg.max_iterations
@@ -498,7 +505,7 @@ async def _run_evolution(
             print(f"  {k}: {v}")
         return 0
     finally:
-        _stop_acp_server(server_proc)
+        _stop_meta_harness(server_proc)
 
 
 def main() -> int:

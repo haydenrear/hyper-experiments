@@ -1,6 +1,6 @@
 """Model-capacity failover for this OpenEvolve experiment.
 
-The ACP-backed OpenAI-compatible server can surface provider quota errors
+The local OpenAI-compatible server (meta-harness) can surface provider quota errors
 like:
 
     You have exhausted your capacity on this model. Your quota will reset after 15h2m49s.

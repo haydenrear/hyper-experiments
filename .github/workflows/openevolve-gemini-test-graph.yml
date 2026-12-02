@@ -10,6 +10,7 @@ on:
       - "references/**"
       - "test_graph/**"
       - "skill-manager.toml"
+      - "skill-scripts/**"
   push:
     branches: [main]
     paths:
@@ -19,6 +20,7 @@ on:
       - "references/**"
       - "test_graph/**"
       - "skill-manager.toml"
+      - "skill-scripts/**"
 
 permissions:
   contents: read
@@ -33,7 +35,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       SKILL_MANAGER_HOME: /Users/hayde/.skill-manager
       HYPER_EXPERIMENTS_SKILL_HOME: ${{ github.workspace }}
-      ACP_CDC_AI_PYTHON_SKILL_HOME: /Users/hayde/.skill-manager/skills/acp-cdc-ai-python
+      META_HARNESS_BIN: /Users/hayde/.skill-manager/bin/cli/meta-harness
       TEST_GRAPH_OPENEVOLVE_RUN_TIMEOUT: "300"
       TEST_GRAPH_OPENEVOLVE_ITERATIONS: "1"
       TEST_GRAPH_OPENEVOLVE_DEFAULT_COOLDOWN_SECONDS: "300"
@@ -71,7 +73,7 @@ jobs:
 
       - name: Validate GitHub auth for private skill installs
         run: |
-          gh repo view haydenrear/acp-cdc-ai-python --json nameWithOwner,visibility
+          gh repo view haydenrear/meta-harness --json nameWithOwner,visibility
 
       - name: Restore Homebrew and build caches
         uses: actions/cache@v4
@@ -129,15 +131,17 @@ jobs:
         run: |
           skill-manager install -y github:haydenrear/test_graph_skill
 
-      - name: Clone private ACP OpenAI-compatible server skill
-        run: |
-          rm -rf "$RUNNER_TEMP/acp-cdc-ai-python"
-          gh repo clone haydenrear/acp-cdc-ai-python-skill "$RUNNER_TEMP/acp-cdc-ai-python" -- --depth 1
-
-      - name: Install ACP OpenAI-compatible server skill
+      - name: Install meta-harness
+        env:
+          SKILL_MANAGER_BIN_DIR: /Users/hayde/.skill-manager/bin
+          SKILL_MANAGER_CACHE_DIR: /Users/hayde/.skill-manager/cache
         run: |
           skill-manager onboard
-          skill-manager install -y "file:$RUNNER_TEMP/acp-cdc-ai-python"
+          gh auth setup-git
+          if [ ! -x "$META_HARNESS_BIN" ]; then
+            ./skill-scripts/install-meta-harness.sh
+          fi
+          "$META_HARNESS_BIN" --version
           skill-manager sync
           skill-manager list
           command -v gemini
@@ -158,7 +162,7 @@ jobs:
           test "$(readlink test_graph/sdk)" = "$SKILL_MANAGER_HOME/skills/test-graph/project_sdk_sources/sdk"
           test "$(readlink test_graph/build-logic)" = "$SKILL_MANAGER_HOME/skills/test-graph/project_sdk_sources/build-logic"
           test -d "$SKILL_MANAGER_HOME/skills/test-graph/project_sdk_sources/sdk"
-          test -x "$ACP_CDC_AI_PYTHON_SKILL_HOME/scripts/start-server.py"
+          test -x "$META_HARNESS_BIN"
 
       - name: Discover and plan test graph
         run: |

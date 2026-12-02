@@ -55,7 +55,7 @@ RUN_CONFIG_OUT = "code/run_config.json"
 
 SUBDIRS = ("code", "logs", "tensorboard", "checkpoints")
 DATA_SUBDIRS = ("generation-scripts", "generated")
-EVOLVE_DATA_SUBDIRS = ("acp-openai-server/jsonl", "acp-openai-server/process")
+EVOLVE_DATA_SUBDIRS = ("meta-harness/evidence", "meta-harness/process")
 FILE_TEMPLATES = {
     "index.md": "experiment-index.md",
     "plan.md": "plan.md",
@@ -267,27 +267,27 @@ def _print_smoke_report(exp_dir: Path, rel: Path, variant: str) -> int:
 
 
 def _print_evolve_preflight(root: Path, rel: Path) -> None:
-    """Print the OpenEvolve-variant prerequisites: the ACP-backed
-    OpenAI-compatible server (from the `acp-cdc-ai-python` skill) and
+    """Print the OpenEvolve-variant prerequisites: the local
+    OpenAI-compatible server (`meta-harness serve`) and
     this experiment's database location. New experiments get their
     own empty database; branching is what inherits a parent's.
     """
     print("OpenEvolve-variant prerequisites:")
-    print("  1. ACP server (automatic for the default config.yaml).")
-    print("     `uv run run-openevolve` starts a fresh ACP server for")
-    print("     this experiment, waits for `/v1/models`, overrides")
-    print("     the loaded OpenEvolve config to the auto-picked port,")
+    print("  1. meta-harness server (automatic for the default config.yaml).")
+    print("     `uv run run-openevolve` starts a fresh `meta-harness serve`")
+    print("     for this experiment, waits with `meta-harness wait-ready`,")
+    print("     overrides the loaded OpenEvolve config to the OS-picked port,")
     print("     and stops the server when the run exits.")
-    print("     JSONL traces:      data/acp-openai-server/jsonl/")
-    print("     server stdout/err: data/acp-openai-server/process/")
+    print("     Evidence:          data/meta-harness/evidence/")
+    print("     server stdout/err: data/meta-harness/process/")
     print("     Mutation prompt:   code/prompt-templates/diff_user.txt")
     print("                        enforces diff-only/no-write-tools output.")
     print("     Model cooldowns:   data/openevolve_model_capacity.json")
     print("                        records quota reset times by model.")
     print("     Cooldown events:   data/openevolve_model_capacity_events.jsonl")
     print("                        logs exhaustion and viable-again times.")
-    print("     See SKILL.md > 'Prerequisite: the ACP-backed")
-    print("     OpenAI-compatible server' for the full rationale.")
+    print("     See SKILL.md > 'Prerequisite: the meta-harness")
+    print("     server' for the full rationale.")
     print()
     print("  2. OpenEvolve database — this experiment owns its own.")
     print(f"     Database path:     {rel}/logs/openevolve_output/")

@@ -5,7 +5,14 @@
 # [tool.uv.sources]
 # testgraphsdk = { path = "../sdk/python", editable = true }
 # ///
-"""Correlate all graph, experiment, and ACP telemetry through monitoring."""
+"""Correlate all graph and experiment telemetry through monitoring.
+
+The LLM server behind the two OpenEvolve variants is meta-harness, which
+does not emit OpenTelemetry yet. This node therefore asserts on the
+graph's and the experiments' telemetry only; what the harness did is
+asserted from meta-harness evidence in the short-run nodes. Add the
+harness back to `expected_services` when meta-harness is instrumented.
+"""
 from __future__ import annotations
 
 import json
@@ -26,17 +33,10 @@ ACTION_NODES = {
     "agentic": "hyper.agentic.claude_sonnet.short_run",
 }
 TEST_GRAPH_SERVICES = {"test-graph", "test-graph-node-python"}
-ACP_SERVICE = "acp-cdc-ai-python"
 TRACEPARENT_RE = re.compile(
     r"^[0-9a-f]{2}-(?P<trace_id>[0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$"
 )
 CORRELATION_METRIC = "tracing_observability_trace_correlation"
-ACP_LIFECYCLE_EVENTS = {
-    "conversation.pinned",
-    "turn.selected",
-    "process.started",
-    "turn.completed",
-}
 NATIVE_SERIES = {
     "default": {
         ("hyper_experiments_boundaries", "boundary", "bootstrap"),
@@ -46,7 +46,7 @@ NATIVE_SERIES = {
         ("hyper_experiments_boundaries", "boundary", "bootstrap"),
         ("hyper_experiments_iteration", "stage", "openevolve-dispatch"),
         ("hyper_experiments_iteration", "stage", "openevolve-complete"),
-        ("hyper_experiments_subprocess", "stage", "acp-server-launch"),
+        ("hyper_experiments_subprocess", "stage", "meta-harness-launch"),
         ("hyper_experiments_evaluation", "stage", "stage1"),
         ("hyper_experiments_evaluation", "stage", "full"),
     },
@@ -54,7 +54,7 @@ NATIVE_SERIES = {
         ("hyper_experiments_boundaries", "boundary", "bootstrap"),
         ("hyper_experiments_iteration", "stage", "openevolve-dispatch"),
         ("hyper_experiments_iteration", "stage", "openevolve-complete"),
-        ("hyper_experiments_subprocess", "stage", "acp-server-launch"),
+        ("hyper_experiments_subprocess", "stage", "meta-harness-launch"),
         ("hyper_experiments_evaluation", "stage", "stage1"),
         ("hyper_experiments_evaluation", "stage", "full"),
     },
@@ -316,24 +316,6 @@ def _promql_expression(service_name: str) -> str:
     )
 
 
-def _acp_native_events(
-    payload: dict,
-    *,
-    allowed_instances: set[str],
-) -> set[str]:
-    labels = _native_metric_labels(
-        payload,
-        allowed_instances=allowed_instances,
-    ).get("acp_server_events", [])
-    return {
-        str(item["event"])
-        for item in labels
-        if item.get("event") in ACP_LIFECYCLE_EVENTS
-        and item.get("provider") == "claude"
-        and item.get("outcome") == "ok"
-    }
-
-
 @node(SPEC)
 def main(ctx):
     trace_id, trace_sources = _graph_trace_id(ctx)
@@ -347,23 +329,17 @@ def main(ctx):
         variant: ctx.get(node_id, "serviceName") or ""
         for variant, node_id in ACTION_NODES.items()
     }
-    integration_acp_home = (
-        Path(__file__).resolve().parents[3] / "acp-cdc-ai-python"
-    ).resolve()
-    acp_homes = {
-        variant: ctx.get(ACTION_NODES[variant], "acpSkillHome")
+    meta_harness_bins = {
+        variant: ctx.get(ACTION_NODES[variant], "metaHarnessBin") or ""
         for variant in ("evolve", "agentic")
     }
-    integration_acp_bound = (
-        (integration_acp_home / "scripts" / "start-server.py").exists()
-        and all(
-            value == str(integration_acp_home)
-            for value in acp_homes.values()
-        )
+    meta_harness_bound = (
+        len(set(meta_harness_bins.values())) == 1
+        and all(Path(value).exists() for value in meta_harness_bins.values() if value)
+        and all(meta_harness_bins.values())
     )
     expected_services = {
         *TEST_GRAPH_SERVICES,
-        ACP_SERVICE,
         *services_by_variant.values(),
     }
     expected_services.discard("")
@@ -443,22 +419,12 @@ def main(ctx):
         )
         for variant, service_name in services_by_variant.items()
     }
-    acp_instances = _correlation_metric_instances(
-        trace_payload,
-        trace_id=trace_id,
-        service_name=ACP_SERVICE,
-    )
     native_missing: dict[str, set[str]] = {
         variant: _missing_native_series({}, expected)
         for variant, expected in NATIVE_SERIES.items()
     }
     native_artifacts: dict[str, Path] = {}
     native_logs: dict[str, Path] = {}
-    acp_native_path = ctx.report_dir / "monitoring-native-metrics-acp.json"
-    acp_native_log_path = (
-        ctx.report_dir / "monitoring-native-metrics-acp.stderr.log"
-    )
-    acp_events: set[str] = set()
     native_deadline = time.monotonic() + settle_seconds
     while True:
         for variant, service_name in services_by_variant.items():
@@ -486,31 +452,7 @@ def main(ctx):
             log_path.write_text(stderr)
             native_artifacts[variant] = artifact_path
             native_logs[variant] = log_path
-        acp_exit, acp_payload, acp_stdout, acp_stderr = _run_json(
-            [
-                monitoring,
-                "promql",
-                (
-                    '{__name__=~"acp_server_events(_total)?",'
-                    'service_name="acp-cdc-ai-python",provider="claude",'
-                    'event=~"conversation[.]pinned|turn[.]selected|'
-                    'process[.]started|turn[.]completed"}'
-                ),
-                "--since",
-                "3h",
-            ]
-        )
-        if acp_exit == 0:
-            acp_events = _acp_native_events(
-                acp_payload,
-                allowed_instances=acp_instances,
-            )
-        acp_native_path.write_text(acp_stdout)
-        acp_native_log_path.write_text(acp_stderr)
-        if (
-            all(not missing for missing in native_missing.values())
-            and ACP_LIFECYCLE_EVENTS <= acp_events
-        ):
+        if all(not missing for missing in native_missing.values()):
             break
         if time.monotonic() >= native_deadline:
             break
@@ -522,29 +464,22 @@ def main(ctx):
     )
     openevolve_logs_complete = not missing_openevolve_logs
     native_complete = all(not missing for missing in native_missing.values())
-    acp_missing_events = ACP_LIFECYCLE_EVENTS - acp_events
-    acp_native_complete = not acp_missing_events
     passed = (
         trace_ids_match
-        and integration_acp_bound
+        and meta_harness_bound
         and trace_complete
         and all_services_present
         and openevolve_logs_complete
         and native_complete
-        and acp_native_complete
     )
     missing_summary = {
         "spans": sorted(missing_spans),
         "logs": sorted(missing_logs),
         "openevolve_logs": sorted(missing_openevolve_logs),
         "correlation_metrics": sorted(missing_correlation_metrics),
-        "acp_native_metrics": sorted(acp_missing_events),
         "native_metric_instances": {
-            **{
-                variant: sorted(instances)
-                for variant, instances in native_instances.items()
-            },
-            "acp": sorted(acp_instances),
+            variant: sorted(instances)
+            for variant, instances in native_instances.items()
         },
         "native_metrics": {
             variant: sorted(missing)
@@ -561,7 +496,7 @@ def main(ctx):
         )
     )
     result.assertion("graph_trace_id_sources_match", trace_ids_match)
-    result.assertion("integration_acp_constituent_bound", integration_acp_bound)
+    result.assertion("one_meta_harness_binary_served_both_variants", meta_harness_bound)
     result.assertion("monitoring_cli_available", True)
     result.assertion("monitoring_trace_require_all_passed", trace_complete)
     result.assertion("all_expected_services_have_spans", not missing_spans)
@@ -594,15 +529,8 @@ def main(ctx):
         )
     result.assertion(
         "native_metrics_scoped_to_current_trace_instances",
-        bool(acp_instances) and all(native_instances.values()),
+        all(native_instances.values()),
     )
-    for event in sorted(ACP_LIFECYCLE_EVENTS):
-        result.assertion(
-            f"acp_{event.replace('.', '_')}_native_metric_present",
-            event in acp_events,
-        )
-    result.artifact("acp-native-metrics", str(acp_native_path))
-    result.artifact("acp-native-metrics-log", str(acp_native_log_path))
     result.artifact("monitoring-trace", str(trace_path))
     result.artifact("monitoring-trace-log", str(trace_log_path))
     result.publish("traceId", trace_id)

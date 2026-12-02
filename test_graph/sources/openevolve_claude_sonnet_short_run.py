@@ -5,7 +5,7 @@
 # [tool.uv.sources]
 # testgraphsdk = { path = "../sdk/python", editable = true }
 # ///
-"""Run one evolve iteration through Claude Sonnet and claude-agent-acp."""
+"""Run one evolve iteration through Claude Sonnet behind meta-harness."""
 from __future__ import annotations
 
 import sys
@@ -28,7 +28,7 @@ SPEC = (
     .output("traceId", "string")
     .output("serviceName", "string")
     .output("variant", "string")
-    .output("acpSkillHome", "string")
+    .output("metaHarnessBin", "string")
 )
 
 

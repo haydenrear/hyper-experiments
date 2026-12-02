@@ -39,7 +39,7 @@ openevolve = { git = "ssh://git@github.com/haydenrear/openevolve.git", branch = 
 #
 # OPENEVOLVE SOURCE: this agentic-fitness variant intentionally resolves
 # `openevolve` from the haydenrear fork because it requires the
-# agentic-fitness and ACP harness-greeting changes that are not assumed
+# agentic-fitness and harness-greeting changes that are not assumed
 # to exist in the upstream/PyPI package. Pin a `rev = "<sha>"` here for
 # frozen production experiments once the fork commit is pushed.
 #

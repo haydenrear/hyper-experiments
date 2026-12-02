@@ -5,16 +5,14 @@
 #   skill:<name>[@<version>]  registry lookup
 #   github:<owner>/<repo>#ref direct git source pinned to a ref
 #   file:<path>               sub-skill bundled in this directory
-skill_references = [
-    # acp-cdc-ai-python-skill installs the "acp-cdc-ai-python" unit.
-    "github:haydenrear/acp-cdc-ai-python-skill#dde427ed315409f9e869466f9ad45e11c37cfbb0",
-]
+skill_references = []
 
 # CLI tools the skill needs on PATH. `spec` selects the installer backend:
 #   pip:<pkg>[==ver]   platform-independent (bundled uv)
 #   npm:<pkg>[@ver]    platform-independent (bundled node/npm)
 #   brew:<pkg>         macOS/Linux (Homebrew; symlinked into bin/cli)
 #   tar:<name>         download+extract using `[cli_dependencies.install.<platform>]`
+#   skill-script:<name> run `skill-scripts/<script>` from this skill
 
 # tb-query — CLI for reading TensorBoard event files. The skill's polling
 # protocol (SKILL.md > "Polling protocol") defaults to tb-query for between-poll
@@ -23,6 +21,19 @@ skill_references = [
 [[cli_dependencies]]
 spec = "pip:tb-query"
 on_path = "tb-query"
+
+# meta-harness — the OpenAI-compatible proxy the `evolve` and
+# `openevolve-agentic-fitness` variants reach their LLMs through
+# (SKILL.md > "Prerequisite: the meta-harness server"). It is a Rust
+# binary, not a skill, so it is built by a skill-script at the commit
+# pinned in `skill-scripts/install-meta-harness.sh`. Needs `cargo`.
+[[cli_dependencies]]
+spec = "skill-script:meta-harness"
+on_path = "meta-harness"
+
+[cli_dependencies.install.any]
+script = "install-meta-harness.sh"
+binary = "meta-harness"
 
 [[cli_dependencies]]
 spec = "npm:@google/gemini-cli"
