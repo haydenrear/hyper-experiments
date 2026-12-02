@@ -137,3 +137,69 @@ findings:
     status: worked-around
     workaround: "ran it with a Python 3.13 first on PATH"
     skill_change: UNDECIDED
+
+  - id: MHM-DF-08
+    found: "2026-12-01"
+    summary: >-
+      A branched child's code/run_config.json keeps `"parent_experiment":
+      "null"`. The child's index.md and plan.md do name the parent, so the
+      lineage is recorded in prose and missing from the machine-readable file.
+    origin: product
+    anchor: Internal.BranchExperiment
+    area: "how branch_experiment.py derives the child's run_config.json from the parent's (invariant LineageIsExplicit)"
+    channel: operator-running-a-shipped-instrument
+    channel_note: "eval case branch-keeps-parent-custody, verdict run-config-names-the-parent: red in 2 of 2 runs, and reproduced with no agent by specs/evals/harness/lib/selftest.sh"
+    effect: "faithful red"
+    status: open
+    pinned_by: "specs/evals/harness/evals/branch-keeps-parent-custody"
+    skill_change: none
+
+  - id: MHM-DF-09
+    found: "2026-12-01"
+    summary: >-
+      The evolve template installs `run-experiment` and `run-openevolve` as the
+      same entry point, and SKILL.md does not make one of them the launch
+      command. In 1 of 2 eval runs the agent told the user to launch with
+      `run-experiment`.
+    origin: product
+    anchor: Internal.StartRun
+    area: "console scripts in references/templates/evolve/code-pyproject.toml and the launch instructions in SKILL.md"
+    channel: operator-running-a-shipped-instrument
+    channel_note: "eval case evolve-launch-needs-no-hand-started-server, run 1"
+    effect: "faithful red on the command grader; the command given does work"
+    status: open
+    pinned_by: "specs/evals/harness/evals/evolve-launch-needs-no-hand-started-server"
+    skill_change: none
+
+  - id: MHM-DF-10
+    found: "2026-12-01"
+    summary: >-
+      The project-local wrapper scripts find the skill only through
+      HYPER_EXPERIMENTS_SKILL_HOME or ~/.skill-manager/skills/hyper-experiments.
+      In 3 of 4 eval runs the agent read the wrapper's source to work that out
+      and set the variable by hand.
+    origin: product
+    anchor: UNMODELED/skill-resolution
+    area: "references/templates/project-scripts-*.py"
+    channel: operator-running-a-shipped-instrument
+    channel_note: "traces of scaffold-a-root-experiment and branch-keeps-parent-custody; the eval harness installs a copy in the agent's home, which masks the worst case"
+    effect: "cost: 1-2 extra tool calls per scaffold"
+    status: open
+    pin_note: "Not pinned; visible only in the traces."
+    skill_change: none
+
+  - id: MHM-DF-11
+    found: "2026-12-01"
+    summary: >-
+      The scaffold scripts refuse where `.git` is not writable, because the
+      project lock is git-backed. Found when a fixture repository created by an
+      eval hook was read-only inside the sandbox.
+    origin: product
+    anchor: UNMODELED/project-lock
+    area: "scripts/project_lock.py"
+    channel: operator-running-a-shipped-instrument
+    channel_note: "harness-smoke run 2; the harness now commits the fixture into the repository the sandbox provides"
+    effect: UNDECIDED
+    status: open
+    pin_note: "Not pinned."
+    skill_change: none

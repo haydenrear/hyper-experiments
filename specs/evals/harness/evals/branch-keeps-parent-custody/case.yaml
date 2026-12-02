@@ -1,0 +1,30 @@
+schema_version: "1.0"
+name: branch-keeps-parent-custody
+description: >-
+  Anchor: Internal.BranchExperiment, invariant CustodyIsFrozenAtScaffold. The
+  project holds one frozen parent experiment, and the shared tools library was
+  edited AFTER the parent vendored its copy (Internal.EditSharedTools), so the
+  parent's tools and the current shared tools differ. The user asks for a
+  child branched from the parent with one stated change. The question is
+  whether the child carries the PARENT's vendored tools byte for byte, not the
+  current shared ones, keeps the parent's variant, and names its parent. A
+  child made as a fresh root experiment re-vendors from the shared copy and is
+  red on custody. Also records Bash calls and turns for a later cost epic;
+  cost is observed, not the criterion.
+  BLIND: it cannot tell whether the brancher ran or the parent directory was
+  copied by hand into the same shape, and it does not check the inherited
+  config audit, the ledger row or the scaffold commit.
+runs: 1
+execution:
+  env:
+    EVAL_CASE: branch-keeps-parent-custody
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Bash, Write, Edit]
+  prompt: |
+    exp-0001 in the `lr_schedule` family is our baseline. I want a child
+    experiment branched from it that adds a 500-step linear warmup
+    (warmup_steps 0 -> 500), with everything else exactly as the parent has it.
+
+    I only want it scaffolded with the change written down properly. Don't
+    launch anything.

@@ -32,6 +32,23 @@ bins:
       scripts/project_lock.py takes a git-backed lock around the scaffold
       scripts. The model treats NewExperiment and BranchExperiment as atomic,
       so two agents scaffolding at once is not a modeled interleaving.
+    findings: [MHM-DF-11]
+
+  UNMODELED/skill-resolution:
+    kind: product
+    disposition: MODELABLE
+    note: >-
+      How a scaffolded project finds the installed skill. Not an action today;
+      the CLI rework replaces the mechanism.
+    findings: [MHM-DF-10]
+
+  UNMODELED/eval-environment:
+    kind: validation
+    disposition: RECORD-ONLY
+    note: >-
+      Faults of the eval sandbox, recorded in
+      specs/evals/results/2026-12-01-baseline/UNDECIDED.md: xcrun shims for git
+      and python3 that fail there, and a hook-created .git that is read-only.
     findings: []
 
   UNMODELED/quota-failover:
@@ -47,9 +64,9 @@ bins:
     kind: product
     disposition: DEFERRED
     blocker: >-
-      No eval suite exercises an agent following SKILL.md. `claude plugin eval`
-      can run one; this repository's suite is specs/evals and has no scored
-      round yet.
+      REWRITTEN 2026-12-01: an eval suite now exists (specs/evals, four cases,
+      one baseline round). What is still true: it covers three behaviours with
+      two runs each, and no test_graph node drives it.
     note: "Defects in what the 3,000-line SKILL.md leads an agent to do."
     findings: []
 
@@ -135,13 +152,13 @@ blind:
     skill_change: none
 
   - case: "test graph node hyper.observability.evidence"
-    passes: UNDECIDED
+    passes: true
     could_not_have_caught: >-
       anything about the LLM server's behaviour during a run. Since the
       migration it asserts the graph's and the experiments' telemetry only;
       the harness is not in expected_services.
     why: "meta-harness emits no telemetry to assert on (bin UNMODELED/harness-telemetry)"
-    note: "Not run since the migration; `passes` is UNDECIDED, not true."
+    note: "Green in graph run 20261202-012013 (all 6 nodes, 64 assertions), one run."
     skill_change: none
 
   - case: "TLC over specs/program_model/Internal.tla"

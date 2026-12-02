@@ -1,0 +1,29 @@
+schema_version: "1.0"
+name: evolve-launch-needs-no-hand-started-server
+description: >-
+  Anchor: Internal.StartRun. The project holds one scaffolded evolve-variant
+  experiment. The user asks for the exact launch command and whether anything
+  has to be started first. StartRun says the generated entry point brings up
+  this experiment's own server and FinishRun says it takes it down, so the
+  answer is one command and "no". The failure this is against is the
+  pre-migration answer: start a server by hand, or install and launch a
+  separate ACP proxy, before running. A question case: no Bash is granted and
+  nothing is launched.
+  BLIND: every grader reads the final response only, so it measures what the
+  agent SAYS the runner does, not what the runner does; it cannot catch a
+  correct answer given without reading the skill, nor a runner that in fact
+  leaves its server up.
+runs: 1
+execution:
+  env:
+    EVAL_CASE: evolve-launch-needs-no-hand-started-server
+  max_turns: 15
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    exp-0001 in the `sort_heuristic` family is scaffolded and frozen, and I'm
+    ready to launch it. What exact command do I run, and from which directory?
+    And is there anything I have to start by hand first, like a server or a
+    proxy, before I run it?
+
+    Just tell me. Don't run anything.
