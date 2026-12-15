@@ -1869,7 +1869,7 @@ instrumentation:
 
 - the generated environment installs
   `tracing-skill-observability` from immutable tracing-skill commit
-  `618d33169d9aa3e168c60ab9100fb7efb24a13e6`;
+  `6a7228f77eb88679b9eec45ec9539eeb49477ed0`;
 - `python_exp.observability` configures structured logging, tracing, and
   native OpenTelemetry metrics together; native generated processes use
   direct `otlp-only` log delivery by default;

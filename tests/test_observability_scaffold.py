@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PROVIDER_SHA = "618d33169d9aa3e168c60ab9100fb7efb24a13e6"
+PROVIDER_SHA = "6a7228f77eb88679b9eec45ec9539eeb49477ed0"
 PROVIDER_PIN = (
     "tracing-skill-observability @ "
     "git+https://github.com/haydenrear/tracing_skill.git@"
