@@ -5,7 +5,10 @@
 #   skill:<name>[@<version>]  registry lookup
 #   github:<owner>/<repo>#ref direct git source pinned to a ref
 #   file:<path>               sub-skill bundled in this directory
-skill_references = []
+skill_references = [
+    # deploy-cdc installs the provider-owned "deploy-helm" monitoring facade.
+    "github:haydenrear/deploy-cdc#5a5a7e67422644d845d3afbeb78b99892963a658",
+]
 
 # CLI tools the skill needs on PATH. `spec` selects the installer backend:
 #   pip:<pkg>[==ver]   platform-independent (bundled uv)

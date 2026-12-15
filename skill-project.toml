@@ -31,3 +31,18 @@ source = "github:haydenrear/tla-spec-dev-plugin"
 # test_graph/{sdk,build-logic,standard-nodes} are NOT declared here. They are
 # generated, gitignored runtime links into the plugin's test-graph skill,
 # materialized from the committed test_graph/provider-bindings.json.
+
+# The hyperAllVariantClaudeObservability graph opens with the
+# `monitoring.cluster.assert.ready` standard node, and
+# test_graph/support/monitoring_ready_support.py drives the same monitoring
+# cluster. skill-manager.toml also names deploy-cdc in `skill_references`.
+[skills.deploy-helm]
+source = "github:haydenrear/deploy-cdc"
+
+# scripts/init_project.py scaffolds every experiment project against
+# `tracing-skill-observability`. Keep this revision equal to the pin in
+# references/templates/tools-python-exp-pyproject.toml, which
+# tests/test_observability_scaffold.py asserts.
+[skills.tracing-observability]
+source = "github:haydenrear/tracing_skill"
+revision = "6a7228f77eb88679b9eec45ec9539eeb49477ed0"
