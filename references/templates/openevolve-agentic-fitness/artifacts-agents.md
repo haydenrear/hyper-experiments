@@ -18,7 +18,7 @@ config / prompt / seed).
 - `uv run run-openevolve` — launches the openevolve loop using
   `code/config.yaml`, `code/initial_program.py`, and `code/evaluator.py`.
   If the config points at localhost, this starts and stops the
-  experiment-local ACP server automatically.
+  experiment-local meta-harness server automatically.
 - `uv run run-best-program` — runs the current deployable best program
   from `logs/openevolve_output/best/best_program.py` without launching
   OpenEvolve. Use this for deployment.
@@ -33,7 +33,7 @@ config / prompt / seed).
   highest-numbered checkpoint (used when branching).
 - `data/openevolve_model_capacity.json` — runtime memory for provider
   capacity cooldowns by model. `code/openevolve_capacity.py` updates
-  this automatically when ACP returns a quota-reset duration and then
+  this automatically when the server returns a quota-reset duration and then
   tries the next model in `config.yaml`'s `llm.models` priority list.
 - `data/openevolve_model_capacity_events.jsonl` — append-only event log
   for capacity exhaustion, model skips, retry attempts, and "all models
@@ -50,22 +50,21 @@ config / prompt / seed).
 
 ## Preflight before launch
 
-1. **Experiment-local ACP server lifecycle.** The default `config.yaml` points
-   `llm.api_base` at a localhost OpenAI-compatible endpoint, which is the
-   OpenAI-compatible HTTP server provided by the
-   **`acp-cdc-ai-python`** skill (a transitive skill_reference of
-   hyper-experiments). `uv run run-openevolve` starts one server for
-   this experiment, waits for `/v1/models`, overrides the loaded
-   OpenEvolve config to the auto-picked port, and stops the server
-   when the run exits. ACP
-   conversation JSONL traces belong in `data/acp-openai-server/jsonl/`;
-   server stdout/stderr belong in `data/acp-openai-server/process/`.
-   See SKILL.md > "Prerequisite: the ACP-backed OpenAI-compatible
-   server" for the full rationale (chain-of-custody, why Gemini models
-   are written as `GEMINI_<gemini-cli-model-name>`, how to re-point at
-   another backend/provider). `run_experiment.py` probes `/v1/models`
-   before OpenEvolve starts and fails clearly if `config.yaml` names a
-   model the ACP server does not advertise.
+1. **Experiment-local meta-harness lifecycle.** The default `config.yaml` points
+   `llm.api_base` at a localhost OpenAI-compatible endpoint, which is
+   **`meta-harness serve`** (a CLI dependency of hyper-experiments).
+   `uv run run-openevolve` starts one server for this experiment on an
+   OS-picked port, waits with `meta-harness wait-ready`, overrides the
+   loaded OpenEvolve config to that port, and stops the server when the
+   run exits. Per-execution evidence (`manifest.json`, `events.jsonl`,
+   `evidence.sqlite3`) belongs in `data/meta-harness/evidence/`;
+   server stdout/stderr belong in `data/meta-harness/process/`.
+   See SKILL.md > "Prerequisite: the meta-harness server" for the full
+   rationale (chain-of-custody, why Gemini models are written as
+   `GEMINI_<gemini-cli-model-name>`, how to re-point at another
+   backend/provider). `run_experiment.py` probes `/v1/models` before
+   OpenEvolve starts and fails clearly if `config.yaml` names a model
+   no meta-harness provider routes.
 2. **Database policy.** This experiment's openevolve database lives
    at `logs/openevolve_output/` and is isolated from every other
    experiment's database. `run_config.json`'s
@@ -91,7 +90,7 @@ config / prompt / seed).
   change is needed, create a child experiment.
 - Do **not** weaken the mutation-agent output contract in
   `code/config.yaml` or `code/prompt-templates/diff_user.txt`.
-  ACP-backed coding agents must return only OpenEvolve diff blocks
+  Harness-backed coding agents must return only OpenEvolve diff blocks
   using the native `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE`
   marker format. They must not call write/edit/patch/shell tools,
   create `main.py`, or create alternate source files.

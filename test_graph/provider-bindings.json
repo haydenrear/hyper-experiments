@@ -7,7 +7,7 @@
   "provider_candidates": [
     {
       "kind": "workspace-relative",
-      "path": "../.skill-manager/skills/test-graph"
+      "path": "../.skill-manager/plugins/tla-spec-dev/skills/test-graph"
     },
     {
       "kind": "skill-root"

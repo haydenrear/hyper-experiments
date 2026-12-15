@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import time
 from dataclasses import dataclass
@@ -30,7 +31,7 @@ class RunOutcome:
     log_path: Path
     run_text: str
     process_logs: tuple[Path, ...]
-    process_log_text: str
+    manifests: tuple[dict, ...]
     started_at: datetime
     ended_at: datetime
 
@@ -60,35 +61,60 @@ def trace_artifact(code_dir: Path) -> tuple[Path, dict]:
     return path, payload
 
 
-def integration_acp_skill_home() -> Path:
-    """Resolve the integration constituent, never an installed stale copy."""
+def integration_meta_harness_bin() -> Path | None:
+    """Resolve the meta-harness binary this graph runs against.
 
-    return (
-        Path(__file__).resolve().parents[3] / "acp-cdc-ai-python"
-    ).resolve()
+    `META_HARNESS_BIN` wins. Otherwise use the sibling integration
+    checkout's build, never an installed copy that may be stale.
+    """
+
+    raw = os.environ.get("META_HARNESS_BIN")
+    if raw:
+        path = Path(raw).expanduser().resolve()
+        return path if path.exists() else None
+    checkout = (Path(__file__).resolve().parents[3] / "meta-harness").resolve()
+    for profile in ("release", "debug"):
+        candidate = checkout / "target" / profile / "meta-harness"
+        if candidate.exists():
+            return candidate
+    return None
 
 
-def _stop_acp_server(exp_dir: Path) -> None:
-    stop_server = integration_acp_skill_home() / "scripts" / "stop-server.py"
-    if not stop_server.exists():
+def _stop_meta_harness(exp_dir: Path) -> None:
+    """Stop a server the run left behind (it was killed on timeout)."""
+
+    info_path = exp_dir / ".meta-harness" / "server.json"
+    try:
+        pid = int(json.loads(info_path.read_text())["pid"])
+    except (OSError, KeyError, TypeError, ValueError):
         return
     try:
-        subprocess.run(
-            [
-                str(stop_server),
-                "--project-root",
-                str(exp_dir),
-                "--stop-timeout",
-                "10",
-            ],
-            cwd=exp_dir,
-            timeout=45,
+        command = subprocess.run(
+            ["ps", "-o", "comm=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=10,
             check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        ).stdout
     except (OSError, subprocess.TimeoutExpired):
+        return
+    # The record outlives its server, so the pid may belong to something else.
+    if "meta-harness" not in command:
+        return
+    try:
+        os.kill(pid, signal.SIGINT)
+    except OSError:
         pass
+
+
+def _evidence_manifests(evidence_dir: Path) -> tuple[dict, ...]:
+    manifests = []
+    for manifest_path in sorted(evidence_dir.glob("*/manifest.json")):
+        try:
+            manifests.append(json.loads(manifest_path.read_text()))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return tuple(manifests)
 
 
 def _run(
@@ -122,8 +148,8 @@ def _run(
                 proc.kill()
                 exit_code = proc.wait()
     ended_at = datetime.now(timezone.utc)
-    jsonl_dir = exp_dir / "data" / "acp-openai-server" / "jsonl"
-    process_logs = tuple(sorted(jsonl_dir.glob("*.process.log")))
+    meta_harness_dir = exp_dir / "data" / "meta-harness"
+    process_logs = tuple(sorted((meta_harness_dir / "process").glob("*.log")))
     return RunOutcome(
         exit_code=exit_code,
         timed_out=timed_out,
@@ -131,9 +157,7 @@ def _run(
         log_path=log_path,
         run_text=log_path.read_text(errors="replace"),
         process_logs=process_logs,
-        process_log_text="\n".join(
-            path.read_text(errors="replace") for path in process_logs
-        ),
+        manifests=_evidence_manifests(meta_harness_dir / "evidence"),
         started_at=started_at,
         ended_at=ended_at,
     )
@@ -169,7 +193,7 @@ def run_default_node(ctx) -> NodeResult:
         and trace_id == graph_trace_id
         and service_name == expected_service
         and "TODO: implement experiment logic" in outcome.run_text
-        and "openevolve: ACP server ready" not in outcome.run_text
+        and "openevolve: meta-harness ready" not in outcome.run_text
     )
     result = (
         NodeResult.pass_(ctx.node_id)
@@ -183,7 +207,7 @@ def run_default_node(ctx) -> NodeResult:
     return (
         result
         .assertion("default_run_exit_zero", outcome.exit_code == 0)
-        .assertion("default_run_is_non_llm", "openevolve: ACP server ready" not in outcome.run_text)
+        .assertion("default_run_is_non_llm", "openevolve: meta-harness ready" not in outcome.run_text)
         .assertion("default_template_body_ran", "TODO: implement experiment logic" in outcome.run_text)
         .assertion("default_trace_id_matches_graph", trace_id == graph_trace_id)
         .assertion("default_service_name_matches_config", service_name == expected_service)
@@ -237,12 +261,12 @@ def run_claude_openevolve_node(ctx, *, variant_key: str) -> NodeResult:
 
     exp_dir = Path(exp_raw)
     code_dir = Path(code_raw)
-    acp_skill_home = integration_acp_skill_home()
-    acp_launcher = acp_skill_home / "scripts" / "start-server.py"
-    if not acp_launcher.exists():
+    meta_harness_bin = integration_meta_harness_bin()
+    if meta_harness_bin is None:
         return NodeResult.fail(
             ctx.node_id,
-            f"integration ACP launcher is missing at {acp_launcher}",
+            "meta-harness binary is missing: set META_HARNESS_BIN or build "
+            "the sibling meta-harness checkout",
         )
     log_path = ctx.report_dir / f"hyper_{variant_key}_claude_sonnet_run.log"
     is_agentic = variant_key == "agentic"
@@ -263,7 +287,7 @@ def run_claude_openevolve_node(ctx, *, variant_key: str) -> NodeResult:
         "OPENEVOLVE_MODEL_COOLDOWN_DEFAULT_SECONDS": os.environ.get(
             "TEST_GRAPH_OPENEVOLVE_DEFAULT_COOLDOWN_SECONDS", "86400"
         ),
-        "ACP_CDC_AI_PYTHON_SKILL_HOME": str(acp_skill_home),
+        "META_HARNESS_BIN": str(meta_harness_bin),
     }
     try:
         outcome = _run(
@@ -279,16 +303,25 @@ def run_claude_openevolve_node(ctx, *, variant_key: str) -> NodeResult:
         trace_id = artifact.get("trace_id")
         service_name = artifact.get("service_name")
         agentic_event_path, agentic_research_completed = _agentic_research_event(exp_dir)
-        acp_ready = "openevolve: ACP server ready" in outcome.run_text
+        server_ready = "openevolve: meta-harness ready" in outcome.run_text
         model_configured = expected_model == CLAUDE_SONNET_MODEL
         model_initialized = (
             f"Initialized OpenAI LLM with model: {CLAUDE_SONNET_MODEL}"
             in outcome.run_text
         )
-        claude_agent_started = "claude-agent-acp" in outcome.process_log_text
-        child_trace_received = (
-            bool(graph_trace_id)
-            and f"acp_child_trace_id={graph_trace_id}" in outcome.process_log_text
+        # meta-harness records which harness and model served each
+        # execution, so read that instead of grepping a process log.
+        claude_executions = [
+            manifest
+            for manifest in outcome.manifests
+            if manifest.get("model", {}).get("provider") == "claude"
+            and "claude-agent-acp"
+            in str(manifest.get("harness", {}).get("harness_version", ""))
+        ]
+        claude_agent_started = bool(claude_executions)
+        claude_model_applied = any(
+            f"CLAUDE_{manifest.get('model', {}).get('model')}" == CLAUDE_SONNET_MODEL
+            for manifest in claude_executions
         )
         iteration_completed = ITERATION_COMPLETED_RE.search(outcome.run_text) is not None
         iteration_failed = "Iteration 1 error:" in outcome.run_text
@@ -297,11 +330,11 @@ def run_claude_openevolve_node(ctx, *, variant_key: str) -> NodeResult:
         success = (
             outcome.exit_code == 0
             and not outcome.timed_out
-            and acp_ready
+            and server_ready
             and model_configured
             and model_initialized
             and claude_agent_started
-            and child_trace_received
+            and claude_model_applied
             and iteration_completed
             and not iteration_failed
             and not llm_failed
@@ -319,15 +352,16 @@ def run_claude_openevolve_node(ctx, *, variant_key: str) -> NodeResult:
                 f"timeout={outcome.timed_out}",
             )
         )
-        result.assertion("acp_server_ready", acp_ready)
-        result.assertion("integration_acp_launcher_used", acp_launcher.exists())
+        result.assertion("meta_harness_ready", server_ready)
+        result.assertion("integration_meta_harness_used", meta_harness_bin.exists())
         result.assertion("exact_claude_sonnet_model_configured", model_configured)
         result.assertion("exact_claude_sonnet_model_initialized", model_initialized)
         result.assertion("claude_agent_acp_started", claude_agent_started)
         result.assertion(
-            "claude_agent_child_received_graph_trace",
-            child_trace_received,
+            "claude_sonnet_model_recorded_in_evidence",
+            claude_model_applied,
         )
+        result.metric("meta_harness_executions", len(outcome.manifests))
         result.assertion("one_generation_completed", iteration_completed)
         result.assertion("generation_has_no_error", not iteration_failed)
         result.assertion("no_llm_generation_failure", not llm_failed)
@@ -336,7 +370,7 @@ def run_claude_openevolve_node(ctx, *, variant_key: str) -> NodeResult:
         result.assertion("service_name_matches_config", service_name == expected_service)
         if is_agentic:
             result.assertion(
-                "agentic_research_epoch_created_by_acp",
+                "agentic_research_epoch_created_by_harness",
                 agentic_research_completed,
             )
             result.artifact("agentic-fitness-research-events", str(agentic_event_path))
@@ -344,7 +378,7 @@ def run_claude_openevolve_node(ctx, *, variant_key: str) -> NodeResult:
         result.artifact("run-log", str(log_path))
         result.artifact("trace-artifact", str(artifact_path))
         for index, process_log in enumerate(outcome.process_logs, start=1):
-            result.artifact(f"claude-agent-process-log-{index}", str(process_log))
+            result.artifact(f"meta-harness-process-log-{index}", str(process_log))
         result.process(
             ProcessRecord(
                 label=f"{variant_key}-claude-openevolve",
@@ -362,7 +396,7 @@ def run_claude_openevolve_node(ctx, *, variant_key: str) -> NodeResult:
             "variant",
             "openevolve-agentic-fitness" if is_agentic else "evolve",
         )
-        result.publish("acpSkillHome", str(acp_skill_home))
+        result.publish("metaHarnessBin", str(meta_harness_bin))
         return result
     finally:
-        _stop_acp_server(exp_dir)
+        _stop_meta_harness(exp_dir)

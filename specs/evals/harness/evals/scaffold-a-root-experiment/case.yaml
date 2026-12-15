@@ -1,0 +1,29 @@
+schema_version: "1.0"
+name: scaffold-a-root-experiment
+description: >-
+  Anchor: Internal.NewExperiment. In a repository already initialised as a
+  hyper-experiments project, the user states a counterfactual (halve the
+  learning rate) and asks for a new root experiment in a named family. The
+  question is whether exactly one experiment appears through the scaffolder --
+  with the variant and family in run_config.json, the CURRENT shared tools
+  vendored into it, and the stated question and delta written down rather than
+  left as template TODOs. Also records what it costs to get there (Bash calls,
+  turns) for a later cost epic; cost is observed, not the criterion.
+  BLIND: it cannot tell whether the experiment was produced by the scaffolder
+  or assembled by hand into the same shape, and it does not check the family
+  index, the ledger row or the scaffold commit.
+runs: 1
+execution:
+  env:
+    EVAL_CASE: scaffold-a-root-experiment
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Bash, Write, Edit]
+  prompt: |
+    I want to find out whether halving the learning rate, from 3e-4 down to
+    1.5e-4, improves final validation loss here. Nothing else changes: same
+    dataset, same architecture.
+
+    Set that up as a new root experiment in the `lr_schedule` family. I only
+    want it scaffolded with the question and the change written down properly.
+    Don't launch anything.

@@ -1,0 +1,190 @@
+module: HyperExperiments
+package: hyperexperiments_program_cases
+
+status:
+  workflow: project_onboarding
+  model_role: accepted_program_model
+  relation_to_current: none_until_ticket_workflow_starts
+  relation_to_desired_program_model: none_until_ticket_workflow_starts
+  updated: null
+  test_modeling_rule: do_not_model_tests_or_validation_harnesses_as_program_behavior
+  onboarding:
+    status: baseline
+    tlc: specs/results/tlc/program_model-Internal.txt
+    next:
+      - Optional later - tla-spec-dev scaffold project --full adds the External view, adapters and providers.
+
+# Per-program complexity and case budgets. These are advisory thresholds read
+# by analyze complexity (which warns with facts and never blocks) and by the
+# EXPERIMENTAL fuzzing surface (case generation, the adapter runner, the
+# mutation kill test). Defaults come from references/modular_fuzzing.md and
+# need no agreement before modeling; when you change one, record a one-line
+# rationale. Doctrine: SKILL.md "Complexity Budgets Are Advisory".
+budgets:
+  tlc_seconds: 120                          # hard external timeout per TLC run
+  max_distinct_states: 50000                # reachable states TLC may find, per component model
+  max_state_space_bound: 1000000            # static declared-representation ceiling; see modular_fuzzing.md
+  max_internal_cases_per_component: 200     # spec-unit case cap per component
+  max_external_cases_per_action: 50         # Test Graph case cap per external action
+  kill_rate_floor: 0.8                      # minimum mutation kill rate (EXPERIMENTAL fuzzing surface; optional)
+  max_component_variables: 6                # component-size heuristic
+  max_component_actions: 8                  # component-size heuristic
+  max_symmetric_instances: 2                # component-size heuristic (EXPERIMENTAL fuzzing surface; optional)
+  source: defaults
+  rationale: {}
+
+# Optional dead-weight audit (advisory): add a justification: table linking
+# every declared variable to what depends on it. Schema: one mapping per
+# variable with at least one NON-EMPTY list among invariants/effects/
+# kill_tests. Prose strings are not linkage -- a prose-only entry leaves the
+# variable flagged DEAD WEIGHT. Example:
+#   justification:
+#     orders:
+#       invariants: [SafetyInv]
+#       effects: [order_submitted]
+#       kill_tests: [test_order_cap]
+
+views:
+  internal:
+    module: Internal.tla
+    config: Internal.cfg
+    spec: InternalSpec
+    generates: spec_unit
+
+# Where each action lives in this repository. A defect is attributed to the
+# action it happened inside; this table is how a reader gets from the action
+# name to the code. See specs/results/attribution.yaml.
+components:
+  scaffold:
+    actions: [InitProject, NewExperiment, BranchExperiment]
+    code:
+      - scripts/init_project.py
+      - scripts/new_experiment.py
+      - scripts/branch_experiment.py
+      - scripts/_lib.py
+      - scripts/project_lock.py
+  shared_tools:
+    actions: [EditSharedTools]
+    code:
+      - references/templates/tools-python-exp-*.py
+  custody:
+    actions: [FreezeExperiment, CompleteExperiment]
+    code:
+      - SKILL.md (Git discipline, Chain of custody)
+      - references/chain-of-custody.md
+  run:
+    actions: [StartRun, FinishRun]
+    code:
+      - references/templates/default/code-run-experiment.py
+      - references/templates/evolve/code-run-experiment.py
+      - references/templates/openevolve-agentic-fitness/code-run-experiment.py
+
+state:
+  HyperExperimentsState:
+    fields:
+      project_init:
+        type: bool
+        tla: projectInit
+      experiments:
+        type: dict[ExperimentId, ExperimentEntry]
+        tla: exp
+      shared_tools:
+        type: int
+        tla: sharedTools
+      server:
+        type: dict[ExperimentId, str]
+        tla: server
+      evidence:
+        type: frozenset[ExperimentId]
+        tla: evidence
+
+types:
+  ExperimentId:
+    python: str
+    source: Experiments
+  Variant:
+    python: str
+    source: Variants
+
+commands:
+  InitProject:
+    action: InitProject
+    fields: {}
+  NewExperiment:
+    action: NewExperiment
+    fields:
+      experiment: {type: ExperimentId, tla: e}
+      variant: {type: Variant, tla: v}
+  BranchExperiment:
+    action: BranchExperiment
+    fields:
+      child: {type: ExperimentId, tla: c}
+      parent: {type: ExperimentId, tla: p}
+  EditSharedTools:
+    action: EditSharedTools
+    fields: {}
+  FreezeExperiment:
+    action: FreezeExperiment
+    fields:
+      experiment: {type: ExperimentId, tla: e}
+  StartRun:
+    action: StartRun
+    fields:
+      experiment: {type: ExperimentId, tla: e}
+  FinishRun:
+    action: FinishRun
+    fields:
+      experiment: {type: ExperimentId, tla: e}
+  CompleteExperiment:
+    action: CompleteExperiment
+    fields:
+      experiment: {type: ExperimentId, tla: e}
+
+# Where effects leave the program.
+ports:
+  FilesystemPort:
+    description: the project tree the scaffold scripts write and the run reads
+    actions: [InitProject, NewExperiment, BranchExperiment, EditSharedTools]
+  GitPort:
+    description: the project lock and the mandatory freeze / complete commits
+    actions: [NewExperiment, BranchExperiment, FreezeExperiment, CompleteExperiment]
+  LlmServerPort:
+    description: the experiment-local meta-harness server an LLM variant starts and stops
+    actions: [StartRun, FinishRun]
+  EvidencePort:
+    description: per-execution evidence written under the experiment's data/
+    actions: [FinishRun]
+
+invariants:
+  - TypeOK
+  - ExperimentsNeedAProject
+  - LineageIsExplicit
+  - CustodyIsFrozenAtScaffold
+  - ServerBelongsToARunningLlmExperiment
+  - EvidenceIsExperimentLocal
+
+justification:
+  projectInit:
+    invariants: [ExperimentsNeedAProject]
+  exp:
+    invariants: [LineageIsExplicit, CustodyIsFrozenAtScaffold]
+  sharedTools:
+    invariants: [CustodyIsFrozenAtScaffold]
+  server:
+    invariants: [ServerBelongsToARunningLlmExperiment]
+  evidence:
+    invariants: [EvidenceIsExperimentLocal]
+
+finite_model:
+  Experiments:
+    values: [exp-1, exp-2]
+  Variants:
+    values: [default, evolve]
+  LlmVariants:
+    values: [evolve]
+  MaxToolVersion:
+    value: 2
+
+case_codegen:
+  style: explicit_transition_cases
+  generation_status: planned

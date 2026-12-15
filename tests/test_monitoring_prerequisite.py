@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import tempfile
 import unittest
@@ -68,17 +69,15 @@ class MonitoringPrerequisiteTests(unittest.TestCase):
                 source = (GRAPH_ROOT / "sources" / filename).read_text()
                 self.assertIn(dependency, source)
 
-    def test_provider_catalog_link_and_deploy_cdc_pin_are_exact(self) -> None:
-        catalog = GRAPH_ROOT / "standard-nodes"
-        self.assertTrue(catalog.is_symlink())
+    def test_provider_catalog_binding_and_deploy_cdc_pin_are_exact(self) -> None:
+        # The catalog link is generated and gitignored; the committed
+        # record is the binding, so that is what this pins.
+        bindings = json.loads((GRAPH_ROOT / "provider-bindings.json").read_text())
         self.assertEqual(
-            os.readlink(catalog),
-            "../../test_graph/project_sdk_sources/standard-nodes",
+            bindings["bindings"]["standard-nodes"],
+            "project_sdk_sources/standard-nodes",
         )
-        self.assertEqual(
-            catalog.resolve(),
-            (ROOT.parent / "test_graph/project_sdk_sources/standard-nodes").resolve(),
-        )
+        self.assertIn("/standard-nodes", (GRAPH_ROOT / ".gitignore").read_text())
 
         manifest = (ROOT / "skill-manager.toml").read_text()
         self.assertIn(f"github:haydenrear/deploy-cdc#{DEPLOY_CDC_PIN}", manifest)

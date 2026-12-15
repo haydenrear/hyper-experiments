@@ -399,8 +399,8 @@ def _branch_experiment(args, *, root: Path, source_dir: Path) -> dict:
     _copy_file(source_dir / "data" / "manifest.md",
                exp_dir / "data" / "manifest.md")
     if variant in OPENEVOLVE_VARIANTS:
-        (exp_dir / "data" / "acp-openai-server" / "jsonl").mkdir(parents=True)
-        (exp_dir / "data" / "acp-openai-server" / "process").mkdir(parents=True)
+        (exp_dir / "data" / "meta-harness" / "evidence").mkdir(parents=True)
+        (exp_dir / "data" / "meta-harness" / "process").mkdir(parents=True)
 
     # 3. Create empty output subdirs.
     for sub in EMPTY_SUBDIRS:
@@ -656,14 +656,14 @@ def main() -> int:
     print()
     print("Reminders before launch:")
     if openevolve_db_report is not None:
-        print(f"  0. ACP server (automatic for the default config.yaml):")
-        print(f"     `uv run run-openevolve` starts a fresh server for this")
-        print(f"     child experiment, waits for `/v1/models`, overrides")
-        print(f"     the loaded OpenEvolve config to the auto-picked port,")
-        print(f"     and stops the server when the run exits. JSONL traces go to")
-        print(f"     `data/acp-openai-server/jsonl/`; stdout/stderr go to")
-        print(f"     `data/acp-openai-server/process/`. See SKILL.md > 'Prerequisite:")
-        print(f"     the ACP-backed OpenAI-compatible server' for the full rationale.")
+        print(f"  0. meta-harness server (automatic for the default config.yaml):")
+        print(f"     `uv run run-openevolve` starts a fresh `meta-harness serve`")
+        print(f"     for this child experiment, waits with `meta-harness wait-ready`,")
+        print(f"     overrides the loaded OpenEvolve config to the OS-picked port,")
+        print(f"     and stops the server when the run exits. Evidence goes to")
+        print(f"     `data/meta-harness/evidence/`; stdout/stderr go to")
+        print(f"     `data/meta-harness/process/`. See SKILL.md > 'Prerequisite:")
+        print(f"     the meta-harness server' for the full rationale.")
         print(f"     Also confirm `code/config.yaml` and")
         print(f"     `code/prompt-templates/diff_user.txt` keep the strict")
         print(f"     diff-only/no-write-tools mutation-agent contract; older")

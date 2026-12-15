@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Shared functions and modules used across experiments in this hyper-experiments project."
 requires-python = ">=3.10"
 dependencies = [
-  "tracing-skill-observability @ git+https://github.com/haydenrear/tracing_skill.git@618d33169d9aa3e168c60ab9100fb7efb24a13e6#subdirectory=sources/python",
+  "tracing-skill-observability @ git+https://github.com/haydenrear/tracing_skill.git@6a7228f77eb88679b9eec45ec9539eeb49477ed0#subdirectory=sources/python",
 ]
 
 [tool.setuptools]

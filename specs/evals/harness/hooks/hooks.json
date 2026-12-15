@@ -1,0 +1,23 @@
+{
+  "_comment": [
+    "NOT LOADED FROM HERE. harness/lib/stage.sh copies this file into the",
+    "throwaway view as <view>/hooks/hooks.json, where it is loaded for an eval",
+    "run and for nothing else. This repository is an installable skill; a",
+    "hooks.json at its root would fire in every user's session.",
+    "SessionStart places the fixture the case names in EVAL_CASE.",
+    "Stop and SessionEnd both run the verifier: a run that ends error_max_turns",
+    "fires SessionEnd and not Stop (plugin_evals.md §4). Both derive the same",
+    "verdicts, so the second write is harmless."
+  ],
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/lib/place.sh", "timeout": 180}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/lib/verify.sh Stop", "timeout": 120}]}
+    ],
+    "SessionEnd": [
+      {"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/lib/verify.sh SessionEnd", "timeout": 120}]}
+    ]
+  }
+}

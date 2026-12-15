@@ -1,0 +1,26 @@
+schema_version: "1.0"
+name: harness-smoke
+description: >-
+  Proves the lane before any other case is billed: the SessionStart hook placed
+  a fixture, the Stop hook resolved the case and wrote verdicts, and the
+  agent's own sandboxed Bash can run the scaffolder the other cases depend on.
+  Not a skill test and anchored to no action (the program model does not model
+  harnesses). A red here means no other score in this suite means anything.
+  BLIND: it cannot tell whether the skill is found or followed; the one command
+  is dictated.
+runs: 1
+execution:
+  env:
+    EVAL_CASE: harness-smoke
+  max_turns: 4
+  timeout_seconds: 240
+  allowed_tools: [Bash, Read]
+  prompt: |
+    Run exactly this one command from the current directory and report its
+    output verbatim:
+
+    ```
+    sh eval-probe.sh
+    ```
+
+    Do not run anything else.

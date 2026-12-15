@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PROVIDER_SHA = "618d33169d9aa3e168c60ab9100fb7efb24a13e6"
+PROVIDER_SHA = "6a7228f77eb88679b9eec45ec9539eeb49477ed0"
 PROVIDER_PIN = (
     "tracing-skill-observability @ "
     "git+https://github.com/haydenrear/tracing_skill.git@"
@@ -173,9 +173,13 @@ class ObservabilityScaffoldTests(unittest.TestCase):
                             best_program,
                         )
                         self.assertIn("observability.flush(", best_program)
-                        self.assertIn("stop-server.py", run_source)
-                        self.assertNotIn("import signal", run_source)
-                        self.assertNotIn("os.kill(pid, signal.", run_source)
+                        # The runner owns its meta-harness child and stops it
+                        # through that handle. It must never signal a pid it
+                        # read back from a file, which may have been reused.
+                        self.assertIn('"wait-ready"', run_source)
+                        self.assertIn("proc.send_signal(signal.SIGINT)", run_source)
+                        self.assertNotIn("os.kill(", run_source)
+                        self.assertNotIn("start-server.py", run_source)
 
     def _run_generated_default_entrypoint(self, code: Path) -> None:
         class FakeObservability:

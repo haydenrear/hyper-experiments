@@ -14,10 +14,10 @@
 #
 # Default LLM: a local OpenAI-compatible server. `api_base` below is a
 # bootstrap sentinel; `code/run_experiment.py` starts this experiment's
-# ACP server and overrides the loaded config object to the server's
+# meta-harness server and overrides the loaded config object to the server's
 # actual auto-picked port before OpenEvolve starts. This file remains a
 # stable sentinel unless you intentionally change providers. The default
-# models use the ACP server's `GEMINI_` route; the suffix after `GEMINI_`
+# models use meta-harness's `GEMINI_` route; the suffix after `GEMINI_`
 # must match a model available in the Gemini CLI model picker.
 #
 # Auth: openevolve always reads `OPENAI_API_KEY` from the environment.
@@ -30,7 +30,7 @@ checkpoint_interval: 10
 random_seed: 42 # full reproducibility — see openevolve README
 
 # LLM priority list. `code/openevolve_capacity.py` makes OpenEvolve try
-# models in this order. If a model returns an ACP/Google-style exhausted
+# models in this order. If a model returns a Google-style exhausted
 # capacity error with a reset duration, the runner records a cooldown in
 # `data/openevolve_model_capacity.json`, skips that model, and tries the
 # next entry until the cooldown expires. `weight` is kept for upstream
@@ -59,7 +59,7 @@ llm:
 # "Crafting Effective System Messages" section. Iterate on this prompt
 # explicitly; treat changes to it as a counterfactual delta in their
 # own right. `template_dir` overrides OpenEvolve's default diff prompt
-# so ACP-backed coding agents return only native OpenEvolve diff blocks
+# so harness-backed coding agents return only native OpenEvolve diff blocks
 # and do not use write tools.
 prompt:
   template_dir: prompt-templates
